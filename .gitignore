@@ -47,3 +47,4 @@ id_ed25519*
 .cache/
 .pytest_cache/
 .ruff_cache/
+!/extension/cart.html

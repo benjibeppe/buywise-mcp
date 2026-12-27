@@ -14,3 +14,5 @@ connectors/*
 !domains.toml
 !connectors/keepa.py
 !connectors/trovaprezzi.py
+!cart.py
+!connectors/amazon_product.py

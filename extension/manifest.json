@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "BuyWise · Carrello Amazon.it",
+  "description": "Controlla le offerte di BuyWise e aggiungi solo gli articoli che confermi.",
+  "version": "0.1.0",
+  "action": {"default_title": "Apri BuyWise"},
+  "background": {"service_worker": "open.js"},
+  "permissions": ["scripting"],
+  "host_permissions": ["https://www.amazon.it/*", "http://127.0.0.1/*"]
+}

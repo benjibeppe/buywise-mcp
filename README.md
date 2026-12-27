@@ -4,7 +4,7 @@ BuyWise cerca offerte su più marketplace e confronta il costo del nuovo con que
 
 > «Devo pulire un PC fisso. Ho già un pennello. Conviene comprare una bomboletta o un soffiatore usato?»
 
-L’assistente può chiederti ogni quanto pulisci il PC e se preferisci spendere meno oggi o riutilizzare l’attrezzo. Con BuyWise cerca le due soluzioni separatamente, così puoi confrontarle senza sommarne i prezzi. Il server è in sola lettura. Non ha accesso al tuo account di acquisto né al carrello.
+L’assistente può chiederti ogni quanto pulisci il PC e se preferisci spendere meno oggi o riutilizzare l’attrezzo. Con BuyWise cerca le due soluzioni separatamente, così puoi confrontarle senza sommarne i prezzi. Il server consulta pagine pubbliche e prepara preventivi. Solo l’estensione facoltativa per Chrome può modificare il carrello Amazon.it dopo la tua conferma.
 
 ## Avvio locale
 
@@ -15,7 +15,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Nel client MCP locale seleziona **Streamable HTTP** e inserisci **`http://127.0.0.1:18431/mcp`**. Verifica che il client elenchi `cerca`, `verifica`, `confronta` e `storico_amazon`. Per fermare il container `buywise-mcp` usa `docker compose down`. Su macOS puoi anche avviare il servizio in primo piano con `bash avvia.command`.
+Nel client MCP locale seleziona **Streamable HTTP** e inserisci **`http://127.0.0.1:18431/mcp`**. Verifica che il client elenchi `cerca`, `verifica`, `confronta`, `storico_amazon`, `scheda_amazon` e `prepara_carrello_amazon`. Per fermare il container `buywise-mcp` usa `docker compose down`. Su macOS puoi anche avviare il servizio in primo piano con `bash avvia.command`.
 
 La porta è pubblicata solo sul computer locale. Il server è privo di autenticazione. Per collegarlo a un client remoto come ChatGPT web occorre predisporre un endpoint HTTPS protetto e verificare l’autenticazione. Questa configurazione non include un tunnel.
 
@@ -186,6 +186,23 @@ Se accetti sia il nuovo sia l’usato e non hai scadenze, ometti `condizione` ed
 | `budget` | Il totale deve essere completo e rientrare nel budget. |
 
 Una scheda che riporta «spedizione da 0,00 €» non basta a confermare la consegna gratuita per il tuo indirizzo. Anche i tempi indicativi in giorni possono lasciare la ricerca senza risultati validi. Se hai verificato le spese e la data massima di arrivo `consegna_entro`, puoi inserirle a mano prima di chiamare `confronta`.
+
+## Carrello Amazon.it in Chrome (sperimentale)
+
+Il server non riceve cookie, indirizzi o contenuto del carrello personale dall’estensione. Le schede pubbliche possono mostrare una destinazione diversa dalla tua. Controlla la data effettiva nella sessione Amazon.
+
+1. Sul computer dove gira BuyWise, apri `chrome://extensions` in Chrome. Attiva la modalità sviluppatore e scegli **Carica estensione non pacchettizzata**. Seleziona [extension](extension/) e controlla i permessi richiesti. Chrome concede accesso alle pagine di Amazon.it e a 127.0.0.1. Il codice contatta BuyWise sulla porta 18431.
+2. Accedi ad Amazon.it nello stesso profilo. Apri l’estensione e scegli **Prova la lettura del carrello**. Verifica che il conteggio corrisponda ai prodotti attivi. Se la pagina è diversa da quella prevista, il controllo può fermarsi.
+3. Aggiorna l’elenco strumenti nel client MCP. Chiedi di verificare un prodotto con `scheda_amazon`, poi di preparare un preventivo con `prepara_carrello_amazon`. Esempio di argomenti con un limite di 10,99 € per pezzo, spedizione esclusa.
+
+```json
+{"articoli":[{"asin":"B0C9MD5LHQ","quantita":1,"prezzo_massimo":1099,"venditore":"EcoPrice®"}]}
+```
+
+4. Copia il codice nell’estensione e premi **Controlla**. Il codice vale dieci minuti, si consuma alla lettura e si perde al riavvio del server. Se il controllo fallisce chiedi un nuovo preventivo. Il server conserva al massimo 64 preventivi in memoria. Tieni privato il codice perché chi lo possiede e ha accesso al servizio locale può leggere il preventivo.
+5. Confronta la variante tramite il link e controlla il venditore. Solo **Aggiungi** avvia la modifica. Non toccare il carrello durante il controllo. L’estensione verifica di nuovo l’offerta e rilegge il carrello dopo ogni aggiunta. Se un dato manca o è cambiato, può fermarsi anche dopo un’aggiunta parziale. Controlla il carrello prima di riprovare. Nessuna rimozione automatica, ordine o pagamento.
+
+Sono ammessi al massimo cinque ASIN distinti e dieci pezzi per articolo. La quantità è quella finale desiderata. Una riga già presente e verificata viene saltata. Se la quantità differisce, la modifica si ferma. Il server ha superato una prova su una scheda pubblica reale. Le azioni sul carrello sono state testate con pagine simulate. Per eseguire i test JavaScript usa `node --test extension/test-*.cjs`.
 
 ## Test locali con Python 3.12
 
