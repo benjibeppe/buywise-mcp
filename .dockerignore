@@ -1,0 +1,14 @@
+*
+!requirements.txt
+!server.py
+!markets.py
+!offers.py
+!connectors/
+connectors/*
+!connectors/__init__.py
+!connectors/amazon.py
+!connectors/ebay.py
+!connectors/subito.py
+!connectors/vinted.py
+!regions.py
+!domains.toml

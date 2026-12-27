@@ -1,0 +1,69 @@
+# Cambia questo codice e riavvia BuyWise. Usa solo domini affidabili, senza https://.
+country = "IT"
+ebay_api_host = "api.ebay.com"
+
+[regions.IT]
+amazon = "www.amazon.it"
+ebay = "www.ebay.it"
+subito = "www.subito.it"
+vinted = "www.vinted.it"
+currency = "EUR"
+ebay_id = "EBAY_IT"
+
+[regions.DE]
+amazon = "www.amazon.de"
+ebay = "www.ebay.de"
+currency = "EUR"
+ebay_id = "EBAY_DE"
+
+[regions.FR]
+amazon = "www.amazon.fr"
+ebay = "www.ebay.fr"
+currency = "EUR"
+ebay_id = "EBAY_FR"
+
+[regions.ES]
+amazon = "www.amazon.es"
+ebay = "www.ebay.es"
+currency = "EUR"
+ebay_id = "EBAY_ES"
+
+[regions.GB]
+amazon = "www.amazon.co.uk"
+ebay = "www.ebay.co.uk"
+currency = "GBP"
+ebay_id = "EBAY_GB"
+
+[regions.US]
+amazon = "www.amazon.com"
+ebay = "www.ebay.com"
+currency = "USD"
+ebay_id = "EBAY_US"
+
+[regions.CA]
+amazon = "www.amazon.ca"
+ebay = "www.ebay.ca"
+currency = "CAD"
+ebay_id = "EBAY_CA"
+
+[regions.AU]
+amazon = "www.amazon.com.au"
+ebay = "www.ebay.com.au"
+currency = "AUD"
+ebay_id = "EBAY_AU"
+
+[search.amazon]
+path = "/s"
+param = "k"
+
+[search.ebay]
+path = "/sch/i.html"
+param = "_nkw"
+
+[search.vinted]
+path = "/catalog"
+param = "search_text"
+
+[search.subito]
+path = "/annunci-italia/vendita/usato/"
+param = "q"
