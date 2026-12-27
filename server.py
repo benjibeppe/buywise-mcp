@@ -11,7 +11,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from cart import local_plan, prepara_carrello_amazon, scheda_amazon
+from cart import prepara_carrello_amazon, scheda_amazon
 from connectors.keepa import enrich, history
 from connectors.trovaprezzi import importa_trovaprezzi
 from markets import detail, fetch
@@ -43,7 +43,8 @@ Il dato Keepa è un riferimento storico sul prezzo, senza garanzia su spedizione
 Evita ulteriori richieste a storico_amazon se la sintesi a 90 giorni è sufficiente.
 Mostra link, orario, stato e costi ignoti. Per Amazon.it verifica la scheda prima del preventivo.
 Rispetta i vincoli. Se una condizione richiesta non è verificabile non proporre l'aggiunta.
-Per il carrello mostra il codice monouso. Solo l'estensione locale può confermare la modifica.
+Per il carrello restituisci il link Amazon.it senza aprirlo. Non effettuare ordini.
+Ricorda che prezzo e venditore non sono bloccati e che riaprire il link può duplicare quantità.
 """,
 )
 Site = (
@@ -56,12 +57,7 @@ local = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
 
 mcp.tool(annotations=read)(scheda_amazon)
-mcp.tool(
-    annotations=ToolAnnotations(
-        readOnlyHint=False, destructiveHint=False, openWorldHint=True
-    )
-)(prepara_carrello_amazon)
-mcp.custom_route("/buywise-cart", methods=["POST"])(local_plan)
+mcp.tool(annotations=read)(prepara_carrello_amazon)
 
 
 def relevance(query, title):

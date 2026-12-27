@@ -3,6 +3,7 @@ services:
   mcp:
     container_name: buywise-mcp
     build: .
+    restart: unless-stopped
     ports: ["127.0.0.1:18431:8000"]
     environment:
       BUYWISE_COUNTRY: ${BUYWISE_COUNTRY:-}

@@ -1,4 +1,4 @@
-"""Preventivi sintetici, con trasporto ASGI locale e schede Amazon simulate."""
+"""Preventivi sintetici, con schede Amazon simulate."""
 
 import unittest
 from unittest.mock import patch
@@ -9,6 +9,7 @@ from pydantic import ValidationError
 import cart
 from server import mcp
 
+original_product = cart.product
 ASIN = "B012345678"
 OTHER = "B123456789"
 ITEM = {
@@ -19,9 +20,6 @@ ITEM = {
     "valuta": "EUR",
     "disponibile": True,
 }
-ORIGIN = "chrome-extension://" + "a" * 32
-HOST = "127.0.0.1:18431"
-PATH = "/buywise-cart"
 
 
 def article(asin=ASIN, qty=1):
@@ -32,78 +30,62 @@ def article(asin=ASIN, qty=1):
 
 class CartTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.cache = self.enterContext(patch.object(cart, "_cache", {}))
-        self.clock = self.enterContext(
-            patch.object(cart, "monotonic", return_value=1000)
-        )
         self.product = self.enterContext(
             patch.object(cart, "product", return_value=ITEM)
         )
-        transport = httpx.ASGITransport(app=mcp.streamable_http_app())
-        self.client = await self.enterAsyncContext(
-            httpx.AsyncClient(transport=transport, base_url="http://" + HOST)
-        )
 
-    async def plan(self, code, origin=ORIGIN, host=HOST):
-        headers = {"Host": host, "X-BuyWise-Code": code}
-        if origin is not None:
-            headers["Origin"] = origin
-        return await self.client.post(PATH, headers=headers)
-
-    async def test_valid_plan_then_expiry(self):
+    async def test_link_single(self):
         quote = await cart.prepara_carrello_amazon([article(qty=2)])
         self.assertEqual(quote["subtotale_centesimi"], 2198)
-        code = quote["codice"]
-        self.assertEqual((await self.plan("")).status_code, 404)
-        self.assertEqual((await self.plan(code + "x")).status_code, 404)
-        response = await self.plan(code)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(
-            response.json(),
-            {
-                "items": [
-                    {
-                        "asin": ASIN,
-                        "title": "Mouse",
-                        "seller": "Esempio",
-                        "qty": 2,
-                        "price": 1099,
-                    }
-                ],
-                "remaining": quote["validita_secondi"],
-            },
+            quote["link_carrello"],
+            "https://www.amazon.it/gp/aws/cart/add.html?ASIN.1=B012345678&Quantity.1=2",
         )
-        self.assertEqual((await self.plan(code)).status_code, 404)
-        code = (await cart.prepara_carrello_amazon([article()]))["codice"]
-        self.clock.return_value += quote["validita_secondi"]
-        expired = await self.plan(code)
-        self.assertEqual(expired.status_code, 404)
-        self.assertEqual(expired.json(), {})
+        self.assertNotIn("codice", quote)
 
-    async def test_origin_host_and_method(self):
-        code = (await cart.prepara_carrello_amazon([article()]))["codice"]
-        for origin, host in [
-            (None, HOST),
-            ("null", HOST),
-            ("https://example.org", HOST),
-            (ORIGIN + ".example.org", HOST),
-            (ORIGIN[:-1], HOST),
-            ("chrome-extension://" + "z" * 32, HOST),
-            (ORIGIN, "example.org:18431"),
-            (ORIGIN, "127.0.0.1:18432"),
-        ]:
-            with self.subTest(origin=origin, host=host):
-                result = await self.plan(code, origin, host)
-                self.assertEqual(result.status_code, 403)
-                self.assertEqual(result.json(), {})
-        self.assertEqual((await self.client.get(PATH)).status_code, 405)
+    async def test_only_asin_and_quantity(self):
+        self.product.side_effect = [
+            ITEM,
+            {**ITEM, "asin": OTHER, "titolo": "&other=bad"},
+        ]
+        quote = await cart.prepara_carrello_amazon([article(), article(OTHER, 3)])
+        self.assertEqual(
+            quote["link_carrello"],
+            "https://www.amazon.it/gp/aws/cart/add.html?ASIN.1=B012345678&Quantity.1=1&ASIN.2=B123456789&Quantity.2=3",
+        )
+        self.assertEqual(quote["subtotale_centesimi"], 4396)
+
+    async def test_no_session_or_mutating_requests(self):
+        with (
+            patch("cart.product", new=original_product),
+            patch("cart.parse_product", return_value=ITEM),
+            patch(
+                "httpx.AsyncClient.send",
+                return_value=httpx.Response(
+                    200, request=httpx.Request("GET", "https://www.amazon.it")
+                ),
+            ) as send,
+        ):
+            await cart.prepara_carrello_amazon([article()])
+            send.assert_awaited_once()
+            req = send.await_args.args[0]
+            self.assertEqual(req.method, "GET")
+            self.assertEqual(str(req.url), "https://www.amazon.it/dp/" + ASIN)
+            self.assertNotIn("cookie", req.headers)
+            self.assertNotIn("authorization", req.headers)
+        tools = {t.name: t for t in await mcp.list_tools()}
+        self.assertTrue(tools["prepara_carrello_amazon"].annotations.readOnlyHint)
+
+    async def test_condition_required(self):
+        item = article()
+        item.condizione = "nuovo"
+        quote = await cart.prepara_carrello_amazon([item])
+        self.assertNotIn("link_carrello", quote)
 
     async def test_duplicate_asin_rejected_before_fetch(self):
         with self.assertRaises(ValueError):
             await cart.prepara_carrello_amazon([article(), article(qty=2)])
         self.product.assert_not_called()
-        self.assertFalse(self.cache)
 
     async def test_invalid_item_rejected(self):
         for changes in [
@@ -114,6 +96,8 @@ class CartTests(unittest.IsolatedAsyncioTestCase):
             {"prezzo_massimo": 1.99},
             {"asin": "../example"},
             {"cookie": "invalid"},
+            {"asin": "B012345678&action=checkout"},
+            {"url": "https://example.org/"},
         ]:
             with self.subTest(changes=changes), self.assertRaises(ValidationError):
                 cart.Articolo.model_validate({**article().model_dump(), **changes})
@@ -137,6 +121,5 @@ class CartTests(unittest.IsolatedAsyncioTestCase):
                 bad = {**second, **problem} if isinstance(problem, dict) else problem
                 self.product.side_effect = [ITEM, bad]
                 result = await cart.prepara_carrello_amazon([article(), article(OTHER)])
-                self.assertNotIn("codice", result)
+                self.assertNotIn("link_carrello", result)
                 self.assertEqual([x["asin"] for x in result["errori"]], [OTHER])
-                self.assertFalse(self.cache)

@@ -2,16 +2,14 @@
 
 import asyncio
 import re
-import secrets
-from time import monotonic
 from typing import Annotated
+from urllib.parse import urlencode
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.requests import Request
-from starlette.responses import JSONResponse
 
 from connectors.amazon_product import parse_product
+from offers import Condition
 from regions import COUNTRIES, REGIONS
 
 
@@ -20,11 +18,20 @@ class Articolo(BaseModel):
     asin: str = Field(pattern=r"^[A-Z0-9]{10}$")
     quantita: int = Field(default=1, ge=1, le=10, strict=True)
     prezzo_massimo: int = Field(gt=0, strict=True)
+    condizione: Condition | None = None
     venditore: str | None = Field(default=None, min_length=1, max_length=120)
 
 
-_cache = {}
-LIFETIME = 600
+CART_URL = "https://www.amazon.it/gp/aws/cart/add.html"
+
+
+def cart_link(articoli: list[Articolo]) -> str:
+    # Costruzione locale. Il server non apre il link e non accetta URL o parametri liberi.
+    params = {}
+    for index, item in enumerate(articoli, 1):
+        params[f"ASIN.{index}"] = item.asin
+        params[f"Quantity.{index}"] = item.quantita
+    return CART_URL + "?" + urlencode(params)
 
 
 async def product(client, asin):
@@ -48,14 +55,15 @@ async def scheda_amazon(
 async def prepara_carrello_amazon(
     articoli: Annotated[list[Articolo], Field(min_length=1, max_length=5)],
 ) -> dict[str, object]:
-    """Crea solo un preventivo Amazon.it per l'estensione locale. Massimo unitario in centesimi.
-    Mostra codice, articoli e venditori. Il carrello cambia solo dopo conferma in Chrome."""
+    """Genera un link Amazon.it per aggiungere articoli al carrello, senza aprirlo.
+    Prezzo massimo unitario in centesimi al momento della verifica. Mostra il link
+    all'utente. Prezzo e venditore possono variare su Amazon. Nessun ordine."""
     if not 1 <= len(articoli) <= 5:
         raise ValueError("Sono consentiti da uno a cinque articoli")
     if len({a.asin for a in articoli}) != len(articoli):
         raise ValueError("Un solo elemento per ASIN. Indica la quantità complessiva.")
     if REGIONS["IT"].amazon != "www.amazon.it":
-        raise ValueError("L'estensione richiede il dominio ufficiale Amazon.it")
+        raise ValueError("Il carrello richiede il dominio ufficiale Amazon.it")
     async with httpx.AsyncClient(timeout=12) as client:
         items = await asyncio.gather(
             *(product(client, a.asin) for a in articoli), return_exceptions=True
@@ -76,6 +84,8 @@ async def prepara_carrello_amazon(
             or not 0 < item["prezzo"] <= a.prezzo_massimo
         ):
             problem = "prezzo assente o oltre il limite"
+        elif a.condizione and a.condizione != item.get("condizione"):
+            problem = "condizione diversa o ignota"
         elif a.venditore and a.venditore != item["venditore"]:
             problem = "venditore cambiato"
         else:
@@ -83,6 +93,8 @@ async def prepara_carrello_amazon(
                 {
                     "asin": a.asin,
                     "title": item["titolo"],
+                    "variante": item.get("variante"),
+                    "condizione": item.get("condizione"),
                     "price": item["prezzo"],
                     "seller": item["venditore"],
                     "qty": a.quantita,
@@ -92,34 +104,9 @@ async def prepara_carrello_amazon(
         problems.append({"asin": a.asin, "motivo": problem})
     if problems:
         return {"errori": problems, "stato": "Preventivo non creato"}
-    now = monotonic()
-    for key in list(_cache):
-        if _cache[key][0] <= now:
-            del _cache[key]
-    if len(_cache) >= 64:
-        del _cache[next(iter(_cache))]
-    code = secrets.token_urlsafe(16)
-    _cache[code] = (now + LIFETIME, rows)
     return {
-        "codice": code,
-        "validita_secondi": LIFETIME,
+        "link_carrello": cart_link(articoli),
         "articoli": rows,
         "subtotale_centesimi": sum(r["qty"] * r["price"] for r in rows),
-        "stato": "Da confermare in Chrome. Spese e consegna da verificare.",
+        "stato": "Link pronto. Nessuna modifica o ordine da BuyWise. Controlla su Amazon prezzo, venditore, quantità e spedizione.",
     }
-
-
-async def local_plan(request: Request):
-    # Il codice è nell'header, mai nell'URL o nei log. Nessun CORS.
-    if request.headers.get("host") != "127.0.0.1:18431" or not re.fullmatch(
-        r"chrome-extension://[a-p]{32}", request.headers.get("origin", "")
-    ):
-        return JSONResponse({}, 403)
-    code = request.headers.get("x-buywise-code", "")
-    expiry, rows = _cache.pop(code, (0, []))
-    remaining = int(expiry - monotonic())
-    if remaining <= 0:
-        return JSONResponse({}, 404)
-    return JSONResponse(
-        {"items": rows, "remaining": remaining}, headers={"Cache-Control": "no-store"}
-    )
