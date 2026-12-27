@@ -8,16 +8,18 @@ services:
     environment:
       BUYWISE_COUNTRY: ${BUYWISE_COUNTRY:-}
       AMAZON_COUNTRY: ${AMAZON_COUNTRY:-}
-      EBAY_COUNTRY: ${EBAY_COUNTRY:-}
       SUBITO_COUNTRY: ${SUBITO_COUNTRY:-}
       BUYWISE_TROVAPREZZI: ${BUYWISE_TROVAPREZZI:-0}
       TROVAPREZZI_COUNTRY: ${TROVAPREZZI_COUNTRY:-}
       KEEPA_API_KEY: ${KEEPA_API_KEY:-}
       VINTED_COUNTRY: ${VINTED_COUNTRY:-}
       BUYWISE_HOST: 0.0.0.0
-      EBAY_ACCESS_TOKEN: ${EBAY_ACCESS_TOKEN:-}
+      BUYWISE_DOCKER: 1
+      BUYWISE_DATA_DIR: /dati
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs: ["/tmp:size=32m,noexec,nosuid"]
-    volumes: ["./domains.toml:/app/domains.toml:ro"]
+    volumes: ["./buywise/domains.toml:/app/buywise/domains.toml:ro", "dati:/dati"]
+volumes:
+  dati:
