@@ -13,6 +13,8 @@ class Region:
     ebay: str = ""
     vinted: str = ""
     subito: str = ""
+    trovaprezzi: str = ""
+    keepa_id: int | None = None
 
 
 def load_config(path: Path):
@@ -21,6 +23,11 @@ def load_config(path: Path):
     # Il token eBay non deve mai raggiungere un host arbitrario.
     if config["ebay_api_host"] not in {"api.ebay.com", "api.sandbox.ebay.com"}:
         raise ValueError("Host API eBay non autorizzato")
+    if (
+        config["keepa_api_host"] != "api.keepa.com"
+        or config["keepa_web_host"] != "keepa.com"
+    ):
+        raise ValueError("Host Keepa non autorizzato")
     for site, search in config["search"].items():
         if not re.fullmatch(r"/[a-zA-Z0-9_./-]*", search["path"]):
             raise ValueError("Percorso di ricerca non valido")
@@ -41,6 +48,8 @@ if COUNTRY not in REGIONS:
 COUNTRIES = {}
 SITES = {}
 for site, search in CONFIG["search"].items():
+    if site == "trovaprezzi" and os.getenv("BUYWISE_TROVAPREZZI") != "1":
+        continue
     code = (os.getenv(site.upper() + "_COUNTRY") or COUNTRY).upper()
     if code not in REGIONS:
         raise ValueError(f"Paese non configurato per {site}")

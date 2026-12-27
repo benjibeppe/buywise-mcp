@@ -12,3 +12,5 @@ connectors/*
 !connectors/vinted.py
 !regions.py
 !domains.toml
+!connectors/keepa.py
+!connectors/trovaprezzi.py

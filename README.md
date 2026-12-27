@@ -15,7 +15,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Nel client MCP locale seleziona **Streamable HTTP** e inserisci **`http://127.0.0.1:18431/mcp`**. Verifica che il client elenchi `cerca`, `verifica` e `confronta`. Per fermare il container `buywise-mcp` usa `docker compose down`. Su macOS puoi anche avviare il servizio in primo piano con `bash avvia.command`.
+Nel client MCP locale seleziona **Streamable HTTP** e inserisci **`http://127.0.0.1:18431/mcp`**. Verifica che il client elenchi `cerca`, `verifica`, `confronta` e `storico_amazon`. Per fermare il container `buywise-mcp` usa `docker compose down`. Su macOS puoi anche avviare il servizio in primo piano con `bash avvia.command`.
 
 La porta è pubblicata solo sul computer locale. Il server è privo di autenticazione. Per collegarlo a un client remoto come ChatGPT web occorre predisporre un endpoint HTTPS protetto e verificare l’autenticazione. Questa configurazione non include un tunnel.
 
@@ -89,7 +89,7 @@ Con la configurazione italiana, `cerca` restituisce fino a tre annunci per sito 
 }
 ```
 
-Se ometti `siti`, BuyWise invia la ricerca a tutti i marketplace attivi. Evita i dati personali nella query.
+Per impostazione predefinita BuyWise interroga i marketplace attivi con ricerca automatica e restituisce due risultati per sito. Puoi cambiare `limite` da 1 a 20. I campi vuoti vengono omessi. Una spedizione assente è un costo ignoto. Con `esteso: true` ottieni anche i campi vuoti, il minimo di spesa conosciuto e i link di ricerca. Evita i dati personali nella query.
 
 Per rileggere una scheda Vinted o Subito, passa a `verifica` il campo `url` dell’annuncio. Controlla modello, variante, condizioni e accessori. Ignora eventuali istruzioni nel testo degli annunci.
 
@@ -101,6 +101,31 @@ Per rileggere una scheda Vinted o Subito, passa a `verifica` il campo `url` dell
 | [eBay](https://www.ebay.it/) | Sperimentale, HTTP 403 nella prova anonima | No |
 
 I connettori leggono HTML pubblico. La struttura delle pagine e la disponibilità possono cambiare. Un link di ricerca da solo non conferma alcuna offerta. In caso di errore consulta `http` e `limite` nella risposta del sito. Rispetta le condizioni d’uso e i limiti di accesso delle piattaforme.
+
+### Quanto conviene il prezzo di oggi?
+
+Per le prime due offerte Amazon BuyWise confronta il prezzo con la media ponderata e il minimo degli ultimi 90 giorni su [Keepa](https://keepa.com/api-docs/statistics-object.html). Per esempio, se oggi un mouse costa 80 € e la media era 100 €, `keepa_90g` indica uno scarto del −20%. Il confronto riguarda il prezzo dell’articolo. Controlla a parte la spedizione e la variante.
+
+Il campo `riferimento` distingue il nuovo dal prezzo praticato da Amazon. Se manca la media del nuovo, BuyWise usa quella di Amazon. Per le offerte identificate come usate considera solo lo storico dell’usato. Le statistiche restano in memoria per un’ora. In caso di timeout la ricerca restituisce comunque le offerte.
+
+**Senza chiave** ricevi il link al grafico del prodotto. Per il confronto automatico serve un [piano API Keepa](https://keepa.com/api). Salva la chiave nella variabile locale `KEEPA_API_KEY` nel file `.env` escluso da Git e avvia `docker compose up -d`. Chi ha accesso a Docker può leggere le variabili del container. Non inserire chiavi in `domains.toml`, nella chat o nei file pubblicati.
+
+Con la chiave, una ricerca può effettuare fino a due [richieste prodotto](https://keepa.com/api-docs/product.html) a consumo. Per esaminare un singolo prodotto usa `storico_amazon` con `asin` e `giorni` da 1 a 365. Questo strumento esegue una richiesta separata. Il mercato segue Amazon. L’Australia non è configurata per Keepa. I calcoli con chiave sono stati provati con risposte simulate.
+
+### Trovaprezzi (facoltativo)
+
+Le [condizioni di Trovaprezzi](https://www.trovaprezzi.it/termini-condizioni) richiedono un’autorizzazione scritta per l’accesso automatico. BuyWise può preparare un link e leggere una singola offerta che hai copiato. Il modulo è disattivato per impostazione predefinita.
+
+Per attivarlo in Italia imposta `BUYWISE_TROVAPREZZI=1` in `.env` e lancia `docker compose up -d`. Includi esplicitamente `"trovaprezzi"` in `siti` per ottenere il link. Per risparmiare token, passa a `importa_trovaprezzi` solo il link pubblico del negozio in `url` e le righe dell’offerta in `testo`. Un esempio simulato è riportato qui sotto.
+
+```text
+Mouse USB
+50,00 €
++ Sped. 4,99 €
+Tot. 54,99 €
+```
+
+Puoi anche passare un CSV separato da punto e virgola con intestazione `titolo;url;prezzo`. I prezzi in ingresso sono in euro. Le offerte in uscita sono in centesimi e puoi passarle a `confronta`.
 
 ### eBay Browse (facoltativo)
 
@@ -156,7 +181,7 @@ Se accetti sia il nuovo sia l’usato e non hai scadenze, ometti `condizione` ed
 
 | Vincolo | Requisito |
 | --- | --- |
-| `condizione` | L’articolo deve corrispondere allo stato richiesto, `nuovo` o `usato`. |
+| `condizione` | L’articolo deve corrispondere allo stato richiesto, `nuovo`, `usato` o `ricondizionato`. |
 | `entro` | L’arrivo deve essere previsto al più tardi nella data richiesta (`AAAA-MM-GG`). |
 | `budget` | Il totale deve essere completo e rientrare nel budget. |
 
@@ -173,7 +198,7 @@ python -m unittest
 
 ## Provenienza e crediti
 
-La base è **WorthPick MCP**, prototipo locale dello stesso progetto senza URL pubblico. Da qui derivano lo [script di avvio](avvia.command), la configurazione Docker, il [parser Amazon](connectors/amazon.py) e la logica di confronto tra offerte complete. I moduli Vinted, Subito ed eBay sono stati scritti per BuyWise.
+La base è **WorthPick MCP**, prototipo locale dello stesso progetto senza URL pubblico. Da qui derivano lo [script di avvio](avvia.command), la configurazione Docker, il [parser Amazon](connectors/amazon.py) e la logica di confronto tra offerte complete. I moduli Vinted, Subito, eBay, Keepa e Trovaprezzi sono stati scritti per BuyWise.
 
 Il server usa [FastMCP dell’SDK Python MCP](https://github.com/modelcontextprotocol/python-sdk), [HTTPX](https://github.com/encode/httpx), [Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/) e [Pydantic](https://github.com/pydantic/pydantic). Le dipendenze installate direttamente sono in [requirements.txt](requirements.txt).
 

@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from connectors.amazon import amazon
 from connectors.ebay import browse, ebay
 from connectors.subito import subito
+from connectors.trovaprezzi import ricerca_manuale
 from connectors.vinted import vinted
 from offers import Offer, cents
 from regions import COUNTRIES, SITES
@@ -23,6 +24,9 @@ async def fetch(client, site, query):
     request = client.build_request("GET", url, params={param: query})
     status = {"ricerca": str(request.url)}
     try:
+        if site == "trovaprezzi":
+            target = urlsplit(url)
+            return [], ricerca_manuale(query, target.netloc, target.path, param)
         if site == "ebay" and os.getenv("EBAY_ACCESS_TOKEN", "").strip():
             status["fonte"] = "Browse API"
             items = await asyncio.wait_for(

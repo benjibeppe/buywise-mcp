@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 Money = Annotated[int, Field(ge=0, strict=True)]
-Condition = Literal["nuovo", "usato"]
+Condition = Literal["nuovo", "usato", "ricondizionato"]
 AMOUNT = r"(?:\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{2})?"
 
 

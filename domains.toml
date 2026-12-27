@@ -1,46 +1,56 @@
 # Cambia questo codice e riavvia BuyWise. Usa solo domini affidabili, senza https://.
 country = "IT"
 ebay_api_host = "api.ebay.com"
+keepa_api_host = "api.keepa.com"
+keepa_web_host = "keepa.com"
 
 [regions.IT]
+keepa_id = 8
 amazon = "www.amazon.it"
 ebay = "www.ebay.it"
 subito = "www.subito.it"
 vinted = "www.vinted.it"
+trovaprezzi = "www.trovaprezzi.it"
 currency = "EUR"
 ebay_id = "EBAY_IT"
 
 [regions.DE]
+keepa_id = 3
 amazon = "www.amazon.de"
 ebay = "www.ebay.de"
 currency = "EUR"
 ebay_id = "EBAY_DE"
 
 [regions.FR]
+keepa_id = 4
 amazon = "www.amazon.fr"
 ebay = "www.ebay.fr"
 currency = "EUR"
 ebay_id = "EBAY_FR"
 
 [regions.ES]
+keepa_id = 9
 amazon = "www.amazon.es"
 ebay = "www.ebay.es"
 currency = "EUR"
 ebay_id = "EBAY_ES"
 
 [regions.GB]
+keepa_id = 2
 amazon = "www.amazon.co.uk"
 ebay = "www.ebay.co.uk"
 currency = "GBP"
 ebay_id = "EBAY_GB"
 
 [regions.US]
+keepa_id = 1
 amazon = "www.amazon.com"
 ebay = "www.ebay.com"
 currency = "USD"
 ebay_id = "EBAY_US"
 
 [regions.CA]
+keepa_id = 6
 amazon = "www.amazon.ca"
 ebay = "www.ebay.ca"
 currency = "CAD"
@@ -67,3 +77,8 @@ param = "search_text"
 [search.subito]
 path = "/annunci-italia/vendita/usato/"
 param = "q"
+
+# Collegamenti per ricerca manuale, senza accesso automatico
+[search.trovaprezzi]
+path = "/categoria.aspx"
+param = "libera"
