@@ -1,0 +1,34 @@
+[project]
+name = "buywise-mcp"
+version = "0.1.0"
+description = "Server MCP che confronta offerte su Amazon, Vinted e Subito e riempie il carrello Amazon.it"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4==4.15.0",
+    "httpx==0.29.0",
+    "mcp==1.30.0",
+    "pillow==13.0.0",
+    # Serve solo al carrello, disponibile su macOS.
+    "playwright==1.66.1; sys_platform == 'darwin'",
+    "python-dotenv>=1.1",
+]
+
+[project.urls]
+Repository = "https://github.com/benjibeppe/buywise-mcp"
+
+[project.scripts]
+buywise = "buywise.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["buywise"]
+dev-mode-dirs = ["."]
+
+[tool.hatch.build.targets.sdist]
+include = ["/buywise", "/LICENSE", "/README.md"]
