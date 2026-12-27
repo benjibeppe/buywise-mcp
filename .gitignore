@@ -47,3 +47,8 @@ id_ed25519*
 .cache/
 .pytest_cache/
 .ruff_cache/
+compose.override.y*ml
+*.plist
+Chrome-Amazon-*/
+bridge/
+prova-stato.txt

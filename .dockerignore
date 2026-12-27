@@ -15,4 +15,5 @@ connectors/*
 !connectors/keepa.py
 !connectors/trovaprezzi.py
 !cart.py
+!cart_bridge.py
 !connectors/amazon_product.py

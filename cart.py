@@ -1,41 +1,38 @@
-"""Preventivi anonimi Amazon.it. Nessun accesso alla sessione dell'utente."""
+"""Schede e preventivi pubblici, operazioni sul carrello tramite il profilo locale."""
 
 import asyncio
 import re
 from typing import Annotated
-from urllib.parse import urlencode
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from cart_bridge import Job, submit
 from connectors.amazon_product import parse_product
 from offers import Condition
 from regions import COUNTRIES, REGIONS
 
+Asin = Annotated[str, Field(pattern=r"^[A-Z0-9]{10}$")]
+Quantita = Annotated[int, Field(ge=1, le=10, strict=True)]
+Prezzo = Annotated[int, Field(gt=0, strict=True)]
+Venditore = Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]
+
 
 class Articolo(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    asin: str = Field(pattern=r"^[A-Z0-9]{10}$")
-    quantita: int = Field(default=1, ge=1, le=10, strict=True)
-    prezzo_massimo: int = Field(gt=0, strict=True)
+    asin: Asin
+    quantita: Quantita = 1
+    prezzo_massimo: Prezzo
     condizione: Condition | None = None
-    venditore: str | None = Field(default=None, min_length=1, max_length=120)
+    venditore: Venditore | None = None
 
 
-CART_URL = "https://www.amazon.it/gp/aws/cart/add.html"
-
-
-def cart_link(articoli: list[Articolo]) -> str:
-    # Costruzione locale. Il server non apre il link e non accetta URL o parametri liberi.
-    params = {}
-    for index, item in enumerate(articoli, 1):
-        params[f"ASIN.{index}"] = item.asin
-        params[f"Quantity.{index}"] = item.quantita
-    return CART_URL + "?" + urlencode(params)
+def amazon_it() -> bool:
+    return COUNTRIES.get("amazon") == "IT" and REGIONS["IT"].amazon == "www.amazon.it"
 
 
 async def product(client, asin):
-    if COUNTRIES.get("amazon") != "IT" or not re.fullmatch(r"[A-Z0-9]{10}", asin):
+    if not amazon_it() or not re.fullmatch(r"[A-Z0-9]{10}", asin):
         raise ValueError("Serve un ASIN di Amazon.it")
     url = f"https://{REGIONS['IT'].amazon}/dp/{asin}"
     response = await client.get(url, follow_redirects=False)
@@ -44,9 +41,7 @@ async def product(client, asin):
     return {**item, "url": url}
 
 
-async def scheda_amazon(
-    asin: Annotated[str, Field(pattern=r"^[A-Z0-9]{10}$")],
-) -> dict[str, object]:
+async def scheda_amazon(asin: Asin) -> dict[str, object]:
     """Legge la scheda pubblica Amazon.it. Prezzo in centesimi. Consegna non personalizzata."""
     async with httpx.AsyncClient(timeout=12) as client:
         return await product(client, asin)
@@ -55,14 +50,13 @@ async def scheda_amazon(
 async def prepara_carrello_amazon(
     articoli: Annotated[list[Articolo], Field(min_length=1, max_length=5)],
 ) -> dict[str, object]:
-    """Genera un link Amazon.it per aggiungere articoli al carrello, senza aprirlo.
-    Prezzo massimo unitario in centesimi al momento della verifica. Mostra il link
-    all'utente. Prezzo e venditore possono variare su Amazon. Nessun ordine."""
+    """Prepara un preventivo dalle schede pubbliche Amazon.it senza modificare il carrello.
+    Prezzo massimo unitario in centesimi, spedizione esclusa."""
     if not 1 <= len(articoli) <= 5:
         raise ValueError("Sono consentiti da uno a cinque articoli")
     if len({a.asin for a in articoli}) != len(articoli):
         raise ValueError("Un solo elemento per ASIN. Indica la quantità complessiva.")
-    if REGIONS["IT"].amazon != "www.amazon.it":
+    if not amazon_it():
         raise ValueError("Il carrello richiede il dominio ufficiale Amazon.it")
     async with httpx.AsyncClient(timeout=12) as client:
         items = await asyncio.gather(
@@ -105,8 +99,48 @@ async def prepara_carrello_amazon(
     if problems:
         return {"errori": problems, "stato": "Preventivo non creato"}
     return {
-        "link_carrello": cart_link(articoli),
         "articoli": rows,
         "subtotale_centesimi": sum(r["qty"] * r["price"] for r in rows),
-        "stato": "Link pronto. Nessuna modifica o ordine da BuyWise. Controlla su Amazon prezzo, venditore, quantità e spedizione.",
+        "stato": "Preventivo senza spedizione. Carrello invariato.",
     }
+
+
+async def offerta_account_amazon(asin: Asin) -> dict[str, object]:
+    """Verifica l'offerta Amazon.it visibile al profilo locale senza modificare il carrello.
+    Usala prima dell'aggiunta. Prezzo e venditore possono differire dalla scheda pubblica."""
+    return await submit(Job(action="preview", asin=asin))
+
+
+async def leggi_carrello_amazon() -> dict[str, object]:
+    """Legge gli articoli nel carrello personale Amazon.it dal profilo locale."""
+    return await submit(Job(action="read"))
+
+
+async def aggiungi_al_carrello_amazon(
+    asin: Asin,
+    quantita: Quantita,
+    prezzo_massimo: Prezzo,
+    venditore: Venditore,
+    condizione: Condition | None = None,
+) -> dict[str, object]:
+    """Aggiunge una variante al carrello personale Amazon.it solo su richiesta esplicita.
+    Indica venditore esatto e prezzo massimo unitario in centesimi, spedizione esclusa.
+    Conserva ogni vincolo sulla condizione. Nessun ordine."""
+    return await submit(
+        Job(
+            action="add",
+            asin=asin,
+            quantita=quantita,
+            prezzo_massimo=prezzo_massimo,
+            venditore=venditore,
+            condizione=condizione,
+        )
+    )
+
+
+async def rimuovi_dal_carrello_amazon(
+    asin: Asin, quantita: Quantita
+) -> dict[str, object]:
+    """Rimuove una riga intera dal carrello personale Amazon.it solo su richiesta esplicita.
+    Indica la quantità attesa nella riga, non il numero di pezzi da sottrarre."""
+    return await submit(Job(action="remove", asin=asin, quantita=quantita))

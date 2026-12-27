@@ -11,7 +11,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from cart import prepara_carrello_amazon, scheda_amazon
+import cart
 from connectors.keepa import enrich, history
 from connectors.trovaprezzi import importa_trovaprezzi
 from markets import detail, fetch
@@ -43,8 +43,10 @@ Il dato Keepa è un riferimento storico sul prezzo, senza garanzia su spedizione
 Evita ulteriori richieste a storico_amazon se la sintesi a 90 giorni è sufficiente.
 Mostra link, orario, stato e costi ignoti. Per Amazon.it verifica la scheda prima del preventivo.
 Rispetta i vincoli. Se una condizione richiesta non è verificabile non proporre l'aggiunta.
-Per il carrello restituisci il link Amazon.it senza aprirlo. Non effettuare ordini.
-Ricorda che prezzo e venditore non sono bloccati e che riaprire il link può duplicare quantità.
+Il preventivo non modifica il carrello. Modificalo solo se l'utente lo chiede espressamente.
+Prima di aggiungere verifica prezzo e venditore con offerta_account_amazon. Se cambiano
+rispetto all'offerta concordata chiedi conferma. Rispetta i vincoli. Non effettuare ordini.
+Se l'esito è incerto rileggi il carrello e non ripetere automaticamente l'operazione.
 """,
 )
 Site = (
@@ -56,8 +58,28 @@ read = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 local = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
 
-mcp.tool(annotations=read)(scheda_amazon)
-mcp.tool(annotations=read)(prepara_carrello_amazon)
+def register_cart_tools(server: FastMCP) -> None:
+    if not cart.amazon_it():
+        return
+    server.tool(annotations=read)(cart.scheda_amazon)
+    server.tool(annotations=read)(cart.prepara_carrello_amazon)
+    if not os.getenv("BUYWISE_CART_DIR", "").strip():
+        return
+    server.tool(annotations=read)(cart.offerta_account_amazon)
+    server.tool(annotations=read)(cart.leggi_carrello_amazon)
+    server.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, openWorldHint=True
+        )
+    )(cart.aggiungi_al_carrello_amazon)
+    server.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=True, openWorldHint=True
+        )
+    )(cart.rimuovi_dal_carrello_amazon)
+
+
+register_cart_tools(mcp)
 
 
 def relevance(query, title):

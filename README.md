@@ -4,7 +4,7 @@ BuyWise cerca offerte su più marketplace e confronta il costo del nuovo con que
 
 > «Devo pulire un PC fisso. Ho già un pennello. Conviene comprare una bomboletta o un soffiatore usato?»
 
-L’assistente può chiederti ogni quanto pulisci il PC e se preferisci spendere meno oggi o riutilizzare l’attrezzo. Con BuyWise cerca le due soluzioni separatamente, così puoi confrontarle senza sommarne i prezzi. Il server consulta pagine pubbliche e prepara preventivi. Per Amazon.it ricevi un link da aprire nel browser in cui hai effettuato l’accesso.
+L’assistente può chiederti ogni quanto pulisci il PC e se preferisci spendere meno oggi o riutilizzare l’attrezzo. Con BuyWise cerca le due soluzioni separatamente, così puoi confrontarle senza sommarne i prezzi. Il server consulta pagine pubbliche e prepara preventivi. Su macOS puoi anche collegare il carrello Amazon.it con un profilo Chrome dedicato.
 
 ## Avvio locale
 
@@ -187,21 +187,41 @@ Se accetti sia il nuovo sia l’usato e non hai scadenze, ometti `condizione` ed
 
 Una scheda che riporta «spedizione da 0,00 €» non basta a confermare la consegna gratuita per il tuo indirizzo. Anche i tempi indicativi in giorni possono lasciare la ricerca senza risultati validi. Se hai verificato le spese e la data massima di arrivo `consegna_entro`, puoi inserirle a mano prima di chiamare `confronta`.
 
-## Link al carrello Amazon.it
+## Carrello Amazon.it su macOS
 
-Chiedi a BuyWise di preparare il carrello. Il server legge le schede pubbliche, controlla il prezzo unitario massimo e, se li indichi, il venditore e la condizione. Se un controllo fallisce, segnala gli articoli da rivedere e non genera il link.
+`prepara_carrello_amazon` calcola un preventivo dalle schede pubbliche per un massimo di cinque varianti. Chi ha già effettuato l’accesso può vedere prezzi e venditori diversi.
 
-Esempio per `prepara_carrello_amazon` con un limite di 10,99 € a pezzo, spedizione esclusa.
+Per collegare il tuo account servono Chrome, Python 3.12 e Docker Desktop. Esegui questi comandi dalla cartella del progetto.
 
-```json
-{"articoli":[{"asin":"B0C9MD5LHQ","quantita":1,"prezzo_massimo":1099,"venditore":"EcoPrice®"}]}
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-browser.txt
+.venv/bin/python prova_sessione.py
 ```
 
-Apri il link una sola volta nel browser in cui usi Amazon.it. Il link contiene solo gli identificativi dei prodotti (ASIN) e le quantità da aggiungere. Puoi indicare fino a cinque ASIN distinti e dieci pezzi per articolo. Il prezzo e il venditore possono cambiare. Verifica anche eventuali doppioni e la consegna prima di procedere.
+Accedi nella finestra Chrome che si apre e segui le istruzioni nel Terminale. Quando la verifica è completa, attiva il servizio.
 
-BuyWise non apre il link, non legge il carrello personale e non può effettuare ordini. Non occorrono estensioni, password o cookie dell’account. Nelle prove anonime Amazon.it ha richiesto il login e mantenuto gli articoli nel percorso di ritorno. L’aggiunta dopo il login resta da verificare. Se Amazon rifiuta il link, apri la singola scheda e usa **Aggiungi al carrello**.
+```sh
+.venv/bin/python setup_cart.py
+docker compose up -d --build mcp
+```
 
-Se il client mostra ancora solo quattro strumenti, apri la connessione in ChatGPT Plugins e scegli [Refresh](https://developers.openai.com/plugins/deploy/connect-chatgpt).
+Aggiorna l’elenco degli strumenti nel client MCP. In ChatGPT Plugins apri la connessione e scegli [Refresh](https://developers.openai.com/plugins/deploy/connect-chatgpt).
+
+| Strumento | Cosa fa |
+|---|---|
+| `offerta_account_amazon` | Legge prezzo e venditore che vedi con il tuo account per un ASIN. |
+| `leggi_carrello_amazon` | Elenca gli articoli attivi e le quantità. |
+| `aggiungi_al_carrello_amazon` | Aggiunge una variante solo se manca nel carrello. Servono ASIN, quantità da 1 a 10, venditore esatto e prezzo massimo unitario in centesimi, spedizione esclusa. Se chiedi una condizione specifica, deve essere verificabile. |
+| `rimuovi_dal_carrello_amazon` | Elimina la riga intera solo se trova una singola corrispondenza per ASIN con la quantità attesa. |
+
+Puoi chiedere «Controlla l’offerta sul mio account e aggiungine una se costa al massimo 8 € e la vende Amazon». Il servizio ricontrolla il carrello dopo ogni modifica. Se l’esito è incerto, rileggilo prima di riprovare. I moduli di Amazon cambiano e alcune offerte possono risultare incompatibili. Il test automatico di aggiunta e rimozione usa pagine simulate. La modifica su Amazon reale resta da verificare.
+
+Il servizio si avvia quando accedi al Mac. Per usarlo da remoto tieni il Mac attivo, Docker e il tunnel in esecuzione. Se Amazon richiede di nuovo l’accesso o un CAPTCHA, riesegui `.venv/bin/python prova_sessione.py`. Non incollare password o cookie in chat.
+
+**Chi può intervenire sul carrello?** Chiunque abbia accesso al server MCP può usare questi strumenti. Mantieni il server locale e limita l’accesso al tunnel. Il profilo Chrome resta in `~/Library/Application Support/BuyWise/Chrome-Amazon-IT`. Docker scambia solo richieste e risultati con il servizio tramite la sottocartella separata `bridge`. Il servizio filtra le richieste di modifica e non espone comandi per ordini o pagamenti. La sessione Chrome conserva comunque i permessi del tuo account Amazon.
+
+Per disattivare il carrello, esegui `launchctl bootout "gui/$(id -u)/com.pesji.buywise.cart"`, sposta fuori dalle rispettive cartelle il file `~/Library/LaunchAgents/com.pesji.buywise.cart.plist` e il file generato `compose.override.yaml`, poi esegui `docker compose up -d mcp`.
 
 ## Test locali con Python 3.12
 
@@ -212,7 +232,11 @@ python -m pip install -r requirements.txt
 python -m unittest
 ```
 
+Per includere la prova con Chrome su pagine simulate installa `requirements-browser.txt` e usa `BUYWISE_TEST_CHROME=1 python -m unittest`. Il test usa un profilo temporaneo.
+
 ## Provenienza e crediti
+
+Il servizio macOS usa [Playwright per Python](https://github.com/microsoft/playwright-python) con Chrome.
 
 La base è **WorthPick MCP**, prototipo locale dello stesso progetto senza URL pubblico. Da qui derivano lo [script di avvio](avvia.command), la configurazione Docker, il [parser Amazon](connectors/amazon.py) e la logica di confronto tra offerte complete. I moduli Vinted, Subito, eBay, Keepa e Trovaprezzi sono stati scritti per BuyWise.
 
