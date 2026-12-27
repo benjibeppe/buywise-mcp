@@ -52,3 +52,16 @@ compose.override.y*ml
 Chrome-Amazon-*/
 bridge/
 prova-stato.txt
+storage_state*.json
+.claude/
+.codex/
+# Prove manuali e copie delle configurazioni
+prove/
+risposte/
+REVIEW_*.md
+*.buywise-backup*
+# Dati personali salvati da BuyWise
+dati/
+taglie*.json
+preferenze*.json
+ricerche*.json
