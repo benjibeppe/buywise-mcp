@@ -1,0 +1,63 @@
+# Cambia questo codice e riavvia BuyWise. Usa solo domini affidabili, senza https://.
+country = "IT"
+keepa_api_host = "api.keepa.com"
+keepa_web_host = "keepa.com"
+
+[regions.IT]
+keepa_id = 8
+amazon = "www.amazon.it"
+subito = "www.subito.it"
+vinted = "www.vinted.it"
+trovaprezzi = "www.trovaprezzi.it"
+currency = "EUR"
+
+[regions.DE]
+keepa_id = 3
+amazon = "www.amazon.de"
+currency = "EUR"
+
+[regions.FR]
+keepa_id = 4
+amazon = "www.amazon.fr"
+currency = "EUR"
+
+[regions.ES]
+keepa_id = 9
+amazon = "www.amazon.es"
+currency = "EUR"
+
+[regions.GB]
+keepa_id = 2
+amazon = "www.amazon.co.uk"
+currency = "GBP"
+
+[regions.US]
+keepa_id = 1
+amazon = "www.amazon.com"
+currency = "USD"
+
+[regions.CA]
+keepa_id = 6
+amazon = "www.amazon.ca"
+currency = "CAD"
+
+[regions.AU]
+amazon = "www.amazon.com.au"
+currency = "AUD"
+
+[search.amazon]
+path = "/s"
+param = "k"
+
+[search.vinted]
+path = "/catalog"
+param = "search_text"
+
+[search.subito]
+path = "/annunci-italia/vendita/usato/"
+param = "q"
+
+# Collegamenti per ricerca manuale, senza accesso automatico
+[search.trovaprezzi]
+path = "/categoria.aspx"
+param = "libera"
