@@ -8,6 +8,8 @@ HELP = """BuyWise
   buywise collega              collega BuyWise a Claude e Codex
   buywise carrello             attiva il carrello Amazon.it (macOS)
   buywise carrello --accesso   rifà l'accesso ad Amazon
+  buywise carrello --taglie    legge le taglie Amazon con il tuo account
+  buywise carrello --senza-taglie   smette di farlo
   buywise avvisi               attiva gli avvisi delle ricerche salvate (macOS)
   buywise avvisi --prova       mostra una notifica di prova
   buywise avvisi --disattiva   spegne gli avvisi
@@ -15,6 +17,13 @@ HELP = """BuyWise
   buywise server --http        avvia il server su http://127.0.0.1:18431/mcp
 
 Le impostazioni facoltative sono in ~/.buywise/.env"""
+
+
+ATTIVE = """Lettura delle taglie Amazon accesa.
+Quando chiedi una taglia BuyWise apre fino a 4 schede con il tuo profilo Amazon, solo per
+leggere. Non tocca il carrello e si ferma se Amazon chiede una verifica.
+Serve il servizio del carrello aggiornato: se non l'hai fatto esegui buywise carrello.
+Per spegnerla: buywise carrello --senza-taglie"""
 
 
 def serve(args):
@@ -44,6 +53,11 @@ def main():
         from buywise.carrello import setup_cart
 
         setup_cart.main(login="--accesso" in args, docker="--docker" in args)
+    elif command == "carrello" and args in (["--taglie"], ["--senza-taglie"]):
+        from buywise.carrello import consenso
+
+        consenso.imposta(args == ["--taglie"])
+        print(ATTIVE if args == ["--taglie"] else "Lettura delle taglie spenta.")
     elif command == "avvisi":
         from buywise.avvisi import setup_avvisi
 
