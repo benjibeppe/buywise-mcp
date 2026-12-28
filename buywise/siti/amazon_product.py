@@ -257,11 +257,89 @@ def varianti(html: str) -> dict:
     found["valori"] = {
         asin: values
         for asin, values in found["valori"].items()
-        if isinstance(values, list)
-        and all(isinstance(v, str) for v in values)
+        if re.fullmatch(r"[A-Z0-9]{10}", asin)
+        and isinstance(values, list)
+        and all(isinstance(v, str) and v.strip() for v in values)
         and (not sizes or len(values) == len(sizes))
     }
     return found
+
+
+def variante_diversa(gruppo: dict, asin: str, mostrata: str | None) -> bool:
+    """Se ci sono varianti, ogni dimensione deve essere confermata dalla selezione."""
+    attesa = gruppo["valori"].get(asin)
+    if not attesa:
+        return bool(gruppo["valori"] or gruppo.get("dimensioni") or mostrata)
+    if not mostrata:
+        return True
+
+    return mostrata.casefold() != " / ".join(attesa).casefold()
+
+
+def _selezioni(soup):
+    """Mantiene il nome della dimensione anche se vita e lunghezza hanno lo stesso valore."""
+    scelte = []
+    for node in soup.select(
+        '[id^="variation_"] .selection, #twister .selection, #twister-plus-inline-twister .selection, [id^="inline-twister-expanded-dimension-text-"]'
+    ):
+        nome = node.get("id", "").removeprefix(
+            "inline-twister-expanded-dimension-text-"
+        )
+        if parent := node.find_parent(id=re.compile("^variation_")):
+            nome = parent["id"].removeprefix("variation_")
+        if valore := _text(node):
+            scelte.append((nome, valore))
+    for menu in soup.select('select[id^="native_dropdown_selected_"]'):
+        opzioni = menu.select("option[selected]")
+        valore = _text(opzioni[0]) if len(opzioni) == 1 else ""
+        if re.match(r"^(seleziona|scegli|select|choose)\b", valore, re.IGNORECASE):
+            valore = ""
+        scelte.append((menu["id"].removeprefix("native_dropdown_selected_"), valore))
+    return list(dict.fromkeys(scelte))
+
+
+def stato_variante(html, gruppo, asin):
+    """Una selezione incompleta permette di cercare altri ASIN, mai di dare un prezzo."""
+    scelte = _selezioni(BeautifulSoup(html, "html.parser"))
+    valori = gruppo["valori"].get(asin)
+    nomi = gruppo["dimensioni"]
+    if not valori:
+        if gruppo["valori"] or nomi or scelte:
+            return "contraddittoria"
+        return "confermata"
+    attesi = dict(zip(nomi, valori))
+    if len(attesi) != len(valori):
+        return "incompleta"
+    mancanti = set(nomi)
+    anonime = []
+    incompleta = False
+    for nome, valore in scelte:
+        if not valore:
+            incompleta = True
+        elif nome not in attesi:
+            anonime.append(valore)
+        elif valore.casefold() != attesi[nome].casefold():
+            return "contraddittoria"
+        else:
+            mancanti.discard(nome)
+    # Le vecchie etichette senza nome possono apparire in ordine diverso.
+    # Due numeri da soli non distinguono la vita dalla lunghezza.
+    if anonime and sum(v.isdecimal() for v in valori) > 1:
+        incompleta = True
+    for valore in anonime:
+        compatibili = [n for n in nomi if attesi[n].casefold() == valore.casefold()]
+        if not compatibili:
+            return "contraddittoria"
+        if len(compatibili) == 1:
+            mancanti.discard(compatibili[0])
+    return "incompleta" if incompleta or mancanti else "confermata"
+
+
+def immagine(html: str) -> str | None:
+    """La foto principale della variante aperta, solo dal server di immagini di Amazon."""
+    node = BeautifulSoup(html, "html.parser").select_one("#landingImage[src]")
+    link = node["src"] if node else ""
+    return link if link.startswith("https://m.media-amazon.com/images/") else None
 
 
 def parse_product(
@@ -274,13 +352,7 @@ def parse_product(
     title = _text(soup.select_one("#productTitle"))
     if not title:
         raise ValueError("Titolo Amazon mancante")
-    variants = [
-        _text(node)
-        for node in soup.select(
-            '[id^="variation_"] .selection, #twister .selection, #twister-plus-inline-twister .selection, [id^="inline-twister-expanded-dimension-text-"]'
-        )
-        if _text(node)
-    ]
+    variants = [valore for _, valore in _selezioni(soup) if valore]
     scope, form = _selected(soup)
     price = _offer_price(scope, form, asin, country) if scope else None
     return {
@@ -289,7 +361,7 @@ def parse_product(
         "prezzo": price,
         "valuta": REGIONS[country].currency,
         "venditore": _seller(scope) if scope else None,
-        "variante": " / ".join(dict.fromkeys(variants)) or None,
+        "variante": " / ".join(variants) or None,
         "disponibile": _availability(scope) if scope else None,
         "condizione": _condition(scope) if scope else None,
         "consegna": _delivery(soup),
