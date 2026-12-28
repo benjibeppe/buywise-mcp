@@ -54,10 +54,11 @@ tests/                            test senza richieste ai siti
 | `capi.py` | Ricerca di capi simili a una foto, filtri e provino con le foto degli annunci |
 | `outfit.py` | Outfit completo da un capo che hai già, con un budget totale |
 | `taglie.py` | Preferenze ricordate, conversione delle taglie, confronto delle misure in cm |
-| `taglia_amazon.py` | Prezzo, venditore e arrivo Amazon della taglia chiesta |
+| `taglia_amazon.py` | Taglia chiesta su Amazon: variante giusta e offerta, o link da verificare |
 | `palette.py` | Le quattro stagioni dell’armocromia e i colori consigliati |
 | **`carrello/`** | |
 | `cart.py`, `cart_bridge.py`, `cart_worker.py` | Strumenti del carrello, coda verso il Mac, Chrome |
+| `consenso.py` | Scelta di leggere le taglie con il tuo account, spenta all’inizio |
 | `prova_sessione.py`, `setup_cart.py` | Accesso ad Amazon, attivazione del carrello |
 | **`avvisi/`** | `avvisi.py` controlla le ricerche salvate, `setup_avvisi.py` attiva le notifiche su macOS |
 | **`tests/`** | `test_ambiente.py` isola i dati e blocca la rete vera. `prova_capi.py` è una prova manuale che contatta i siti |
@@ -94,6 +95,7 @@ curl -LsSf https://raw.githubusercontent.com/benjibeppe/buywise-mcp/main/install
 | --- | --- |
 | `buywise collega` | Collega di nuovo Claude e Codex |
 | `buywise carrello` | Attiva il [carrello Amazon.it](#carrello-amazonit-su-macos) su macOS |
+| `buywise carrello --taglie` | Permette di leggere il [prezzo Amazon della tua taglia](#il-prezzo-amazon-della-tua-taglia) con il tuo account. `--senza-taglie` lo spegne |
 | `buywise avvisi` | Attiva gli [avvisi delle ricerche salvate](#ricerche-salvate-con-avviso) su macOS |
 | `buywise server --http` | Avvia il server su `http://127.0.0.1:18431/mcp` per i client che usano HTTP |
 
@@ -304,14 +306,31 @@ I numeri dei filtri Vinted sono in `capi.py`, rilevati sul sito il 27/12/2026. C
 
 ### Il prezzo Amazon della tua taglia
 
-Nei risultati di ricerca Amazon mostra il prezzo di una taglia qualsiasi. Se chiedi una 44, BuyWise apre la scheda della 44 nello stesso colore e usa solo il suo link, prezzo, venditore, spedizione e arrivo. Vale per `trova_capi` e `completa_outfit`.
+Nei risultati di ricerca Amazon mostra il prezzo di una taglia qualsiasi. Se chiedi una 44, BuyWise non usa mai quel prezzo. Vale per `trova_capi` e `completa_outfit`, da Claude e da Codex.
 
-- Se la 44 manca in quel colore, o Amazon non ne mostra prezzo, venditore e disponibilità, l’articolo non viene proposto. `nota_taglia` avverte quando non ne resta nessuno.
+**All’inizio la lettura è spenta.** Gli articoli Amazon arrivano a parte, in `amazon_da_verificare`, con titolo, link e «Prezzo del 44 da verificare». Non entrano in proposte, totali e classifiche di prezzo.
+
+Se la accendi, BuyWise apre la scheda della 44 nel colore giusto con il profilo Chrome del [carrello](#carrello-amazonit-su-macos) e mostra link, prezzo, venditore, spedizione e arrivo che vede il tuo account.
+
+```sh
+buywise carrello --taglie
+```
+
+Per spegnerla usa `buywise carrello --senza-taglie`. La scelta vale subito per Claude e Codex e resta in `~/.buywise/taglie-con-account`. Nessuno strumento può cambiarla dalla chat. Serve il servizio del carrello attivo e aggiornato, con `buywise carrello`.
+
+**Il rischio.** Sono pagine aperte da un programma con il tuo account. Amazon potrebbe chiederti una verifica o limitarlo. Per questo sono poche, lente e facoltative.
+
+- Per ogni pezzo BuyWise controlla fino a 2 candidati per fascia di prezzo e si ferma al primo adatto. Può aprire al massimo 2 schede per candidato e **4 schede con l’account per l’intera chiamata**, anche per un outfit con più pezzi. Il limite include i capi già scelti. La verifica non apre il carrello e blocca gli invii.
+- Il servizio ricontrolla il consenso subito prima di aprire la scheda. Spegnere la funzione non annulla una navigazione già partita. Se il consenso manca al ritorno della risposta, BuyWise la scarta.
+- La pagina finale deve confermare codice, taglia, colore chiesto, prezzo in euro, venditore e disponibilità. Se manca qualcosa resta solo il link.
+- Se nella tendina manca la taglia selezionata, BuyWise può usare l’elenco delle varianti per cercare quella giusta. Se la selezione contraddice l’elenco, scarta entrambi. Se la scheda è stata rimossa (404), passa agli altri articoli. Una richiesta di accesso o una verifica ha sempre la precedenza.
+- Se la taglia non è disponibile, `nota_taglia` lo dice e l’articolo non compare. Se la 44 costa più del budget non compare.
+- Il colore vale solo se è il primo nel nome: «White/Black» non è nero. Se due sfumature vanno bene BuyWise non sceglie per te.
 - Una 44 2/3 non è una 44, una 42.5 non è una 42 e una 32W / 30L non è una W32 L32. Vale per tutti i siti.
-- Se chiedi W32 L34 e l’annuncio dice solo W32, la taglia resta «da verificare». Lo stesso se etichetta e titolo indicano taglie diverse.
-- Il budget si controlla sul prezzo della taglia giusta.
-- BuyWise controlla le schede al massimo per 10 secondi a ricerca e si ferma a 4 articoli trovati. Le ricorda per 5 minuti.
-- Se il controllo non riesce non mostra prezzi Amazon. Vedi [Limiti delle richieste ad Amazon](#limiti-delle-richieste-ad-amazon).
+- Se chiedi W32 L34 e l’annuncio dice solo W32, la taglia resta «da verificare». Lo stesso se etichetta e titolo indicano taglie diverse o serve una conversione.
+- BuyWise attende fino a circa 10 secondi per la verifica di una ricerca. Dopo un timeout interrompe le letture con l’account per il resto della chiamata. Ricorda per 5 minuti le varianti, senza salvare i prezzi personali tra chiamate.
+- Le schede pubbliche non si aprono, neppure se l’account riceve un rifiuto. In quel caso Amazon si ferma e gli altri siti continuano.
+- In Docker la lettura non c’è: restano i link.
 - `cerca` non riceve la taglia, quindi per i capi va usato `trova_capi`. `scheda_amazon` scrive in `variante` la taglia a cui si riferisce il prezzo.
 - Il controllo vale per Amazon.it, non per gli altri paesi.
 
@@ -320,11 +339,11 @@ Nei risultati di ricerca Amazon mostra il prezzo di una taglia qualsiasi. Se chi
 Aprire molte pagine insieme può far scattare la verifica anti-robot di Amazon. Ricerche, schede, preventivi e carrello passano quindi tutti da `freno.py`.
 
 - Si apre una pagina alla volta, anche se Claude e Codex cercano nello stesso momento. Tra la fine di una pagina e l’inizio della successiva passano almeno 0,7 secondi. Un’operazione sul carrello occupa il turno fino alla fine.
-- Le pagine pubbliche sono al massimo 16 al minuto. Oltre, `limite` invita a riprovare. Un outfit con molti pezzi può quindi avere meno risultati Amazon. Le pagine del carrello contano nel totale ma non vengono rifiutate per questo.
+- Le pagine pubbliche sono al massimo 16 al minuto. Oltre, `limite` invita a riprovare. Un outfit con molti pezzi può quindi avere meno risultati Amazon. Le pagine del carrello contano nel totale ma non vengono rifiutate per questo. La lettura delle taglie invece sì.
 - Dopo una verifica o una risposta HTTP 403, 429 o 503 BuyWise non apre Amazon per 15 minuti, carrello compreso. Il fermo vale per tutte le app sul Mac e resta dopo un riavvio. Vinted e Subito continuano.
 - Se il rifiuto arriva mentre si aggiunge o si toglie un articolo, l’esito è incerto: BuyWise non riprova e non rilegge il carrello. Lo stesso vale se la risposta non arriva intera.
 - Prima di ogni pagina BuyWise registra la richiesta in `~/.buywise/amazon-turno`, un file senza dati personali. Se non può scrivere non apre Amazon. La pausa di 15 minuti scatta anche se una pagina si interrompe a metà e BuyWise non può sapere com’è andata.
-- `causa` dice perché manca Amazon, anche con risultati parziali: `verifica`, `accesso`, `interrotta`, `limite_minuto`, `occupato`, `disco`, `timeout`, `solo_mac`. In `valuta_prezzo` sta in `cause_siti_mancanti` e in ogni annuncio non letto.
+- `causa` dice perché manca Amazon, anche con risultati parziali: `verifica`, `accesso`, `interrotta`, `limite_minuto`, `occupato`, `disco`, `timeout`, `solo_mac` e, per le taglie, `servizio`, `consenso` e `limite_schede`. In `valuta_prezzo` sta in `cause_siti_mancanti` e in ogni annuncio non letto.
 - **Docker.** Quando il container è collegato al carrello del Mac le sue ricerche Amazon sono spente, perché i due sistemi non possono coordinarsi. Da ChatGPT cerchi quindi solo su Vinted e Subito, mentre il carrello funziona perché lo apre il Mac. Docker senza carrello cerca anche su Amazon: non usarlo insieme alle app sul Mac.
 - `buywise carrello --accesso` apre Chrome per il tuo accesso manuale e non passa dal freno.
 
@@ -357,7 +376,11 @@ Parti da un capo che hai, con una foto o a parole: «Ho questa giacca di jeans, 
 | Spedizione non dichiarata, come su Vinted | Non entra nel totale. `costi_non_dichiarati_per` dice per quali pezzi manca. Le combinazioni che lasciano meno di 5 € per ognuno finiscono in fondo. È un margine prudente di BuyWise, non una tariffa |
 | Budget troppo basso | Nessuna proposta. `servono_almeno` dice quanto serve con gli annunci trovati |
 
-Gli abbinamenti li giudica l’assistente guardando le foto. BuyWise ordina gli annunci per taglia, titolo e prezzo. Dopo 40 secondi non avvia ricerche per altri pezzi. Lascia finire quella in corso e indica i pezzi saltati in `non_cercati`. Gli annunci restano in memoria mezz’ora per `gia_scelti` e `totale_outfit`, poi va ripetuta la ricerca.
+Gli abbinamenti li giudica l’assistente guardando le foto. BuyWise ordina gli annunci per taglia, titolo e prezzo. Dopo 40 secondi non avvia ricerche per altri pezzi. Lascia finire quella in corso e indica i pezzi saltati in `non_cercati`.
+
+Per `gia_scelti` e `totale_outfit` gli annunci pubblici restano in memoria mezz’ora. Per i capi verificati con l’account Amazon, BuyWise ricorda la variante, il criterio di colore e la condizione per 5 minuti. Quando rifai il conto apre di nuovo la scheda con il tuo consenso attivo e ricontrolla anche taglia e colore indicati solo nel titolo. Se la condizione cambia, il consenso è spento o non può confermare la variante o il prezzo, il calcolo si ferma e indica il link del capo da togliere.
+
+`totale_outfit` accetta fino a 5 link. Se più di 4 richiedono la lettura con l’account Amazon, BuyWise lo segnala prima di aprire qualsiasi scheda.
 
 ### Domande, budget e stile
 
