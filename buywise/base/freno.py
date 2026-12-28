@@ -118,6 +118,8 @@ def _prendi(file):
 class Turno:
     """Il file già bloccato, con lo stato comune a tutti i processi."""
 
+    limitata = False
+
     def __init__(self, file):
         self.file = file
         file.seek(0)
@@ -181,7 +183,7 @@ class Turno:
     def prossima(self):
         """Pausa e registrazione per una pagina del carrello. Dopo un rifiuto o una pagina
         senza esito non se ne apre un'altra."""
-        self.controlla(limitata=False)
+        self.controlla(self.limitata)
         time.sleep(self.riposo())
         self.inizia()
 
@@ -238,10 +240,10 @@ async def turno():
 
 
 @contextmanager
-def turno_carrello(attesa):
+def turno_carrello(attesa, limitata=False):
     """Il turno per un'intera operazione del carrello, che non va interrotta a metà.
     Ogni pagina chiama prossima e finita. Contano nel limite al minuto ma non vengono
-    rifiutate per quello."""
+    rifiutate per quello, tranne con limitata: la lettura delle taglie è una ricerca."""
     scadenza = time.monotonic() + attesa
     with _apri() as file:
         while not _prendi(file):
@@ -249,7 +251,8 @@ def turno_carrello(attesa):
                 raise Attesa(OCCUPATO)
             time.sleep(CONTROLLO)
         mio = Turno(file)
-        mio.controlla(limitata=False)
+        mio.limitata = limitata
+        mio.controlla(limitata)
         with _esito(mio):
             yield mio
 

@@ -6,13 +6,21 @@ import re
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from bs4 import BeautifulSoup
 from playwright.sync_api import Error, sync_playwright
 
 from buywise.base import freno
 from buywise.base.regions import parse_money
+from buywise.carrello import consenso
 from buywise.carrello.cart_bridge import UNKNOWN, serve
 from buywise.carrello.prova_sessione import HOME, PROFILE, launch, state
-from buywise.siti.amazon_product import form_cents, parse_product
+from buywise.siti.amazon_product import (
+    form_cents,
+    immagine,
+    parse_product,
+    stato_variante,
+    varianti,
+)
 
 CART = HOME + "gp/cart/view.html"
 ADD = "/cart/add-to-cart/ref=dp_start-bbf_1_glance"
@@ -48,6 +56,9 @@ OFFLINE = re.compile(
 )
 # Oltre questi secondi in coda non si apre nulla e l'operazione non parte.
 TURN_TIMEOUT = 5
+LATE = "Tempo esaurito prima di aprire la pagina."
+MISSING = "Scheda Amazon non trovata."
+DISABLED = "Lettura delle taglie spenta."
 
 
 class Stop(Exception):
@@ -274,8 +285,19 @@ def visit(page, gate, url):
     gate.next_page()
     page.on("response", gate.seen)
     try:
+        # Il consenso può cambiare durante la coda, l'avvio di Chrome o la pausa.
+        if gate.job.action == "variant_preview":
+            if not consenso.attivo():
+                gate.release()  # Nessuna navigazione avviata.
+                raise Stop(DISABLED)
+            if time.time() >= gate.job.scade:
+                gate.release()
+                raise Stop(LATE)
         response = page.goto(url, wait_until="domcontentloaded", timeout=14000)
-        page.locator(SIGNOUT).first.wait_for(state="attached", timeout=5000)
+        if not (
+            gate.job.action == "variant_preview" and response and response.status == 404
+        ):
+            page.locator(SIGNOUT).first.wait_for(state="attached", timeout=5000)
         loaded = True
     except Error as exc:
         offline = bool(OFFLINE.search(str(exc)))
@@ -288,6 +310,10 @@ def visit(page, gate, url):
     except Error:
         found = ""
     status = response.status if response else None
+    if gate.job.action == "variant_preview" and status == 404 and not gate.page_refusal:
+        gate.page_refusal = freno.chiede_verifica(
+            BeautifulSoup(page.content(), "html.parser")
+        )
     if gate.page_refusal == "verifica" or status in freno.RIFIUTI or "CAPTCHA" in found:
         gate.judge("verifica")
         raise Stop(freno.VERIFICA)
@@ -299,6 +325,14 @@ def visit(page, gate, url):
         or (offline and not gate.answered)
     ):
         gate.release()
+    if (
+        gate.job.action == "variant_preview"
+        and status == 404
+        and page.url == url
+        and not gate.page_refusal
+        and found in ("Sessione riconosciuta", "Pagina non riconosciuta")
+    ):
+        raise Stop(MISSING)
     if not loaded:
         raise Stop(
             "Accesso non confermato. Controlla la sessione Amazon o il CAPTCHA sul Mac."
@@ -342,10 +376,18 @@ def read_cart(page, gate):
     return items
 
 
-def offer(page, gate):
-    job = gate.job
+def open_product(page, gate):
     # Senza questi parametri Amazon può lasciare la taglia da scegliere.
-    visit(page, gate, f"{HOME}dp/{job.asin}?th=1&psc=1")
+    visit(page, gate, f"{HOME}dp/{gate.job.asin}?th=1&psc=1")
+
+
+def offer(page, gate):
+    open_product(page, gate)
+    return read_offer(page, gate)
+
+
+def read_offer(page, gate):
+    job = gate.job
     button = page.locator(BUTTON)
     if button.count() != 1 or not button.is_enabled():
         raise Stop("Offerta singola non verificabile.")
@@ -432,8 +474,57 @@ def offer(page, gate):
     return data, button
 
 
+def variant(page, gate):
+    """Taglie e offerta di una scheda, in sola lettura. Apre una pagina e mai il carrello.
+    Senza offerta i dati della pagina non bastano a confermarla."""
+    job = gate.job
+    # Prima di aprire c'è ancora la pausa tra due pagine.
+    if not consenso.attivo():
+        raise Stop(DISABLED)
+    if time.time() + freno.PAUSA >= job.scade:
+        raise Stop(LATE)
+    open_product(page, gate)
+    html = page.content()
+    result = {"asin": job.asin, "dimensioni": [], "valori": {}, "offerta": None}
+    try:
+        shown = parse_product(html, job.asin, "IT", job.prime)
+    except freno.Bloccato:
+        raise
+    except ValueError:
+        return result
+    group = varianti(html)
+    selezione = stato_variante(html, group, job.asin)
+    if selezione == "contraddittoria":
+        return result
+    result |= group
+    if selezione == "incompleta":
+        return result
+    if shown["disponibile"] is False:
+        return result | {"esaurita": True}
+    try:
+        data, _ = read_offer(page, gate)
+    except freno.Bloccato:
+        raise
+    except (Stop, Error, ValueError):
+        return result
+    # La pagina può cambiare tra le due letture.
+    if any(
+        data[k] != shown[k]
+        for k in ("prezzo", "venditore", "variante", "titolo", "condizione")
+    ):
+        return result
+    kept = ("titolo", "prezzo", "valuta", "venditore", "condizione")
+    shipping = {k: v for k, v in shown["spedizione"].items() if k != "indizi"}
+    return result | {
+        "offerta": {k: shown[k] for k in kept}
+        | {"spedizione": shipping, "foto": immagine(html)}
+    }
+
+
 def execute(page, gate):
     job = gate.job
+    if job.action == "variant_preview":
+        return variant(page, gate)
     if job.action == "preview":
         return offer(page, gate)[0]
     before = read_cart(page, gate)
@@ -500,13 +591,46 @@ def execute(page, gate):
     }
 
 
+def failure(exc, gate):
+    if isinstance(exc, (Stop, freno.Attesa, freno.Bloccato)):
+        return {**UNKNOWN, "motivo": str(exc)} if gate.sent else {"errore": str(exc)}
+    return (
+        UNKNOWN
+        if gate.sent
+        else {"errore": "Chrome occupato o pagina Amazon non verificabile."}
+    )
+
+
+def variant_failure(exc):
+    """Distingue una scheda rimossa dagli errori che fermano la ricerca."""
+    if isinstance(exc, (freno.Attesa, freno.Bloccato)):
+        return {"errore": str(exc), "causa": exc.causa}
+    if isinstance(exc, Stop):
+        causes = {
+            freno.VERIFICA: "verifica",
+            LATE: "timeout",
+            DISABLED: "consenso",
+            MISSING: "scheda_assente",
+        }
+        return {"errore": str(exc), "causa": causes.get(str(exc), "accesso")}
+    return {"errore": "Chrome occupato o pagina Amazon non verificabile."} | {
+        "causa": "servizio"
+    }
+
+
 def handle(job):
+    search = job.action == "variant_preview"
+    if search and not consenso.attivo():
+        return variant_failure(Stop(DISABLED))
     if not PROFILE.is_dir():
-        return {"errore": "Accedi prima nel profilo BuyWise."}
+        return {"errore": "Accedi prima nel profilo BuyWise.", "causa": "accesso"}
+    if search and time.time() >= job.scade:
+        return variant_failure(Stop(LATE))
+    wait = min(TURN_TIMEOUT, job.scade - time.time()) if search else TURN_TIMEOUT
     gate = Gate(job)
     try:
         with (
-            freno.turno_carrello(TURN_TIMEOUT) as gate.turno,
+            freno.turno_carrello(wait, limitata=search) as gate.turno,
             sync_playwright() as pw,
             launch(pw.chromium, headless=True) as browser,
         ):
@@ -514,16 +638,8 @@ def handle(job):
             page = browser.new_page()
             page.set_default_timeout(3000)
             return execute(page, gate)
-    except Stop as exc:
-        return {**UNKNOWN, "motivo": str(exc)} if gate.sent else {"errore": str(exc)}
-    except (freno.Attesa, freno.Bloccato) as exc:
-        return {**UNKNOWN, "motivo": str(exc)} if gate.sent else {"errore": str(exc)}
-    except (Error, ValueError):
-        return (
-            UNKNOWN
-            if gate.sent
-            else {"errore": "Chrome occupato o pagina Amazon non verificabile."}
-        )
+    except (Stop, freno.Attesa, freno.Bloccato, Error, ValueError) as exc:
+        return variant_failure(exc) if search else failure(exc, gate)
 
 
 if __name__ == "__main__":

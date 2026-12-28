@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal, Self, get_args
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -19,6 +19,7 @@ from buywise.base.offers import Condition
 START_TIMEOUT = 5
 RESULT_TIMEOUT = 50
 POLL = 0.2
+AZIONI = "azioni.json"  # Operazioni che il servizio sa fare, scritte quando parte.
 UNKNOWN = {"errore": "Esito sconosciuto. Leggi il carrello prima di riprovare."}
 UNAVAILABLE = {
     "errore": "Servizio carrello spento o occupato sul Mac. Richiesta non eseguita. "
@@ -28,7 +29,7 @@ UNAVAILABLE = {
 
 class Job(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    action: Literal["read", "preview", "add", "remove"]
+    action: Literal["read", "preview", "variant_preview", "add", "remove"]
     asin: str | None = Field(default=None, pattern=r"^[A-Z0-9]{10}$")
     quantita: int | None = Field(default=None, ge=1, le=10)
     prezzo_massimo: int | None = Field(default=None, gt=0)
@@ -36,6 +37,9 @@ class Job(BaseModel):
         default=None, min_length=1, max_length=120, pattern=r"\S"
     )
     condizione: Condition | None = None
+    prime: bool | None = None
+    # Istante dopo il quale chi ha chiesto non aspetta più: nessuna pagina si apre tardi.
+    scade: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def check_fields(self) -> Self:
@@ -43,11 +47,14 @@ class Job(BaseModel):
         expected = {
             "read": set(),
             "preview": {"asin"},
+            "variant_preview": {"asin", "scade"},
             "remove": {"asin", "quantita"},
             "add": {"asin", "quantita", "prezzo_massimo", "venditore"},
         }[self.action]
         if self.action == "add":
             fields.discard("condizione")
+        if self.action == "variant_preview":
+            fields.discard("prime")
         if fields != expected:
             raise ValueError("Campi incompatibili con l'operazione sul carrello")
         return self
@@ -84,13 +91,27 @@ def _read(path: Path, limit: int) -> bytes:
         return file.read(limit)
 
 
+def _azioni() -> list[str]:
+    return list(get_args(Job.model_fields["action"].annotation))
+
+
+def supporta(azione: str) -> bool:
+    """Vero se il servizio attivo conosce l'operazione. Una versione precedente la
+    ignorerebbe e chi aspetta perderebbe tutto il tempo."""
+    try:
+        return azione in json.loads(_read(_directory() / AZIONI, 4096))
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 async def submit(job: Job, tempo: float = RESULT_TIMEOUT) -> dict:
     """Annulla solo richieste non ancora prese in carico. Mai ripetere una scrittura.
     Dopo tempo secondi l'esito resta sconosciuto: l'operazione può essere in corso."""
     try:
         request = _directory() / (uuid4().hex + ".request")
         response = request.with_suffix(".response")
-        _publish(request, job.model_dump_json().encode())
+        # I servizi precedenti rifiutano anche un campo sconosciuto impostato a null.
+        _publish(request, job.model_dump_json(exclude_none=True).encode())
     except OSError:
         return UNAVAILABLE
     started = time.monotonic()
@@ -137,6 +158,7 @@ def _process(request: Path, handler: Callable[[Job], dict]):
 
 def serve(handler: Callable[[Job], dict]):
     directory = _directory()
+    _publish(directory / AZIONI, json.dumps(_azioni()).encode())
     while True:
         for path in directory.iterdir():
             if not re.fullmatch(r"[a-f0-9]{32}\.(request|response|work)", path.name):
