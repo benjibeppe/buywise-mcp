@@ -128,6 +128,12 @@ async def submit(job: Job, tempo: float = RESULT_TIMEOUT) -> dict:
                 except FileNotFoundError:
                     pass
             await asyncio.sleep(POLL)
+        if job.action == "variant_preview":
+            return {
+                "errore": "Attesa della risposta Amazon scaduta",
+                "causa": "timeout",
+                "fase": "attesa_risposta",
+            }
         return UNKNOWN
     except (OSError, ValueError):
         return UNKNOWN
@@ -152,7 +158,14 @@ def _process(request: Path, handler: Callable[[Job], dict]):
         result = json.dumps(handler(job), allow_nan=False).encode()
     except Exception:  # noqa: BLE001
         # Gli errori Chrome possono includere dati personali e URL della sessione.
-        result = json.dumps(UNKNOWN).encode()
+        failure = UNKNOWN
+        if job.action == "variant_preview":
+            failure = {
+                "errore": "Errore del servizio taglie Amazon",
+                "causa": "servizio",
+                "fase": "errore_servizio",
+            }
+        result = json.dumps(failure).encode()
     _publish(request.with_suffix(".response"), result)
 
 

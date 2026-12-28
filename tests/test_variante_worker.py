@@ -98,6 +98,33 @@ class CodaTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(action=action), patch.object(bridge, "_publish", receive):
                 await bridge.submit(Job(action=action, **args))
 
+    async def test_attesa_scaduta_solo_per_taglie(self):
+        risposta = await bridge.submit(lettura(), 0)
+        self.assertEqual(risposta["fase"], "attesa_risposta")
+        self.assertEqual(risposta["causa"], "timeout")
+        self.assertEqual(await bridge.submit(Job(action="read"), 0), bridge.UNKNOWN)
+
+    async def test_errore_interno_senza_testo_privato(self):
+        def guasto(_):
+            raise RuntimeError("dati simulati riservati")
+
+        def invia(path, data):
+            path.write_bytes(data)
+            bridge._process(path, guasto)
+
+        with patch.object(
+            bridge,
+            "_publish",
+            side_effect=lambda path, data: (
+                invia(path, data)
+                if path.suffix == ".request"
+                else path.write_bytes(data)
+            ),
+        ):
+            risposta = await bridge.submit(lettura())
+        self.assertEqual(risposta["fase"], "errore_servizio")
+        self.assertNotIn("riservati", str(risposta))
+
     def test_only_an_asin_and_a_deadline(self):
         lettura()
         Job(action="variant_preview", asin=ASIN, scade=1.5, prime=True)
@@ -266,6 +293,7 @@ class LetturaTests(unittest.TestCase):
         esito = self.leggi(pagina(scelta=("Nero",), prezzo=""))
         self.assertEqual(esito["valori"], MAPPA)
         self.assertIsNone(esito["offerta"])
+        self.assertEqual(esito["motivo"], "selezione_incompleta")
 
     def test_menu_ambiguo_o_in_contrasto(self):
         for valori, valida in [
@@ -324,7 +352,9 @@ class LetturaTests(unittest.TestCase):
             pagina(extra=f'<div id="condition-value">{c}</div>')
             for c in ("Nuovo", "Usato")
         )
-        self.assertIsNone(self.leggi(nuovo, usato)["offerta"])
+        esito = self.leggi(nuovo, usato)
+        self.assertIsNone(esito["offerta"])
+        self.assertEqual(esito["motivo"], "offerta_cambiata")
 
     def test_nothing_opens_without_consent_time_or_turn(self):
         def blocked():
@@ -392,6 +422,7 @@ class LetturaTests(unittest.TestCase):
         self.launch.side_effect = slow
         reply = cart_worker.handle(lettura())
         self.assertEqual((reply["causa"], self.opened), ("timeout", []))
+        self.assertEqual(reply["fase"], "prima_navigazione")
 
     def test_reads_one_page_and_never_the_cart(self):
         self.page.content.return_value = pagina()
@@ -453,6 +484,8 @@ class LetturaTests(unittest.TestCase):
                 self.assertIsNone(reply["offerta"])
                 self.assertEqual(bool(reply["valori"]), group)
                 self.assertEqual(reply.get("esaurita"), sold)
+                if name == "senza pulsante":
+                    self.assertEqual(reply["motivo"], "pulsante_non_verificabile")
 
     def test_every_refusal_stops_everyone(self):
         captcha = '<form action="/errors_page/validateCaptcha"></form>'

@@ -491,28 +491,37 @@ def variant(page, gate):
     except freno.Bloccato:
         raise
     except ValueError:
-        return result
+        return result | {"motivo": "scheda_non_valida"}
     group = varianti(html)
     selezione = stato_variante(html, group, job.asin)
     if selezione == "contraddittoria":
-        return result
+        return result | {"motivo": "selezione_contraddittoria"}
     result |= group
     if selezione == "incompleta":
-        return result
+        return result | {"motivo": "selezione_incompleta"}
     if shown["disponibile"] is False:
         return result | {"esaurita": True}
     try:
         data, _ = read_offer(page, gate)
     except freno.Bloccato:
         raise
-    except (Stop, Error, ValueError):
-        return result
+    except Stop as exc:
+        # Solo codici fissi. Mai restituire testo della pagina o errori di Chrome.
+        motivo = {
+            "Offerta singola non verificabile.": "pulsante_non_verificabile",
+            "Prezzo, disponibilità o venditore non confermati.": "dati_offerta_incompleti",
+            "Modulo Amazon non riconosciuto.": "modulo_non_riconosciuto",
+            "Variante o prezzo non confermati.": "variante_o_prezzo",
+        }.get(str(exc), "offerta_non_verificata")
+        return result | {"motivo": motivo}
+    except (Error, ValueError):
+        return result | {"motivo": "lettura_fallita"}
     # La pagina può cambiare tra le due letture.
     if any(
         data[k] != shown[k]
         for k in ("prezzo", "venditore", "variante", "titolo", "condizione")
     ):
-        return result
+        return result | {"motivo": "offerta_cambiata"}
     kept = ("titolo", "prezzo", "valuta", "venditore", "condizione")
     shipping = {k: v for k, v in shown["spedizione"].items() if k != "indizi"}
     return result | {
@@ -606,9 +615,10 @@ def variant_failure(exc):
     if isinstance(exc, (freno.Attesa, freno.Bloccato)):
         return {"errore": str(exc), "causa": exc.causa}
     if isinstance(exc, Stop):
+        if str(exc) == LATE:
+            return {"errore": LATE, "causa": "timeout", "fase": "prima_navigazione"}
         causes = {
             freno.VERIFICA: "verifica",
-            LATE: "timeout",
             DISABLED: "consenso",
             MISSING: "scheda_assente",
         }
