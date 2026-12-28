@@ -3,6 +3,7 @@
 Per cambiare i dati mostrati o l'impaginazione basta modificare questo file.
 """
 
+import re
 from datetime import date
 from html import unescape
 
@@ -56,6 +57,9 @@ va mostrato.
 Taglia: 🟢 se valuta_taglia dice probabile, 🟡 da verificare, 🔴 improbabile. Nessun'altra emoji.
 Su Amazon prezzo, arrivo e venditore sono già quelli della taglia indicata. Non proporre mai il
 prezzo di un'altra taglia. Riporta nota_taglia se c'è.
+Se c'è amazon_da_verificare aggiungi dopo le schede «### Su Amazon, da verificare», con un elenco
+di [titolo](url) e il testo di «prezzo». Non dire quanto costano, quando arrivano o se sono
+disponibili, non confrontarli e non proporre di aggiungerli al carrello prima di averli letti.
 Se nelle foto si legge un'etichetta con una taglia diversa da quella dichiarata scrivi 🔴 e quale.
 Solo se l'utente chiede di confrontare usa una sola tabella, con queste righe e al massimo 3
 opzioni in colonna."""
@@ -96,7 +100,8 @@ riga. Venditore: copialo da foto_annuncio, o scrivi «non controllato», e ripor
 valuta_taglia dice probabile, 🟡 da verificare, 🔴 improbabile o etichetta
 diversa nelle foto. Nessun'altra emoji. Su Amazon prezzo, arrivo e venditore sono già quelli
 della taglia indicata: non proporre mai il prezzo di un'altra taglia. Riporta nota_taglia se
-c'è. Se non ci sono
+c'è. amazon_da_verificare: elenca [titolo](url) con il testo di «prezzo» sotto il pezzo, fuori da
+totali e proposte, senza prezzi o disponibilità. Se non ci sono
 proposte di' quanto serve almeno, quale pezzo manca o nota_proposte, e proponi una sola modifica. Altri outfit
 solo se l'utente li chiede."""
 
@@ -134,6 +139,20 @@ un professionista."""
 def euro(cents, currency="EUR"):
     text = f"{cents / 100:,.2f}".translate(str.maketrans(",.", ".,"))
     return f"{text} {'€' if currency == 'EUR' else currency}"
+
+
+def taglia_da_verificare(titolo, url, taglia):
+    """Un articolo Amazon di cui non si conosce il prezzo nella taglia chiesta. Solo il
+    link: prezzo, arrivo e disponibilità della ricerca sono di un'altra taglia."""
+    sizes = re.sub(r"^EUR?\s+", "", taglia.strip(), flags=re.IGNORECASE)
+    several = re.search(r"\s/\s|,\s|\so(?:ppure)?\s", sizes)
+    if several:
+        name = f"delle taglie {sizes}"
+    elif re.fullmatch(r"[\d.,/ ]+", sizes):
+        name = f"del {sizes}"
+    else:
+        name = f"della taglia {sizes}"
+    return {"titolo": titolo, "url": url, "prezzo": f"Prezzo {name} da verificare"}
 
 
 def _giorno(value):

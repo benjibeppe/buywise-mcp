@@ -17,7 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from buywise.base.offers import Condition, Money
 from buywise.base.schede import OUTFIT, breve, data_breve, euro
 from buywise.ricerca.spedizione import AMAZON_SOGLIA, AMAZON_STANDARD
-from buywise.vestiti import capi
+from buywise.vestiti import capi, taglia_amazon
+from buywise.vestiti.taglia_amazon import Sessione, Variante
 from buywise.vestiti.taglie import prime_salvato, priorita
 
 Breve = Annotated[str, Field(min_length=1, max_length=40)]
@@ -33,7 +34,7 @@ MARGINE = 500
 TEMPO = 40
 # Quanto pesa ogni tipo di pezzo quando il budget va diviso. Scelta di BuyWise.
 PESI = {"scarpe": 3, "borse": 2, "vestiti": 2, "accessori": 1}
-# Annunci già visti, per rifare il conto senza interrogare di nuovo i siti.
+# Per le offerte personali si ricorda soltanto la variante per cinque minuti.
 RICORDA = 1800
 MAX_VISTI = 400
 _visti = {}
@@ -64,28 +65,47 @@ class Pezzo(BaseModel):
     massimo: Money | None = None
 
 
-def _ricorda(site, item):
+def _ricorda(site, item, sessione):
     now = monotonic()
     url = str(item.url)
     _visti.pop(url, None)
-    for old in [u for u, (moment, *_) in _visti.items() if now - moment > RICORDA]:
+    for old in [
+        u for u, (moment, _, value) in _visti.items() if now - moment > _durata(value)
+    ]:
         del _visti[old]
     if len(_visti) >= MAX_VISTI:
         del _visti[next(iter(_visti))]
-    _visti[url] = now, site, item
+    _visti[url] = now, site, sessione.varianti.get(url, item)
 
 
-def _ritrova(urls):
+def _durata(item):
+    return taglia_amazon.RICORDA if isinstance(item, Variante) else RICORDA
+
+
+async def _ritrova(urls, prime, sessione):
     """Annunci già mostrati, come coppie sito e offerta."""
     rows = []
     for url in dict.fromkeys(urls):
-        moment, *row = _visti.get(url, (None,))
-        if moment is None or monotonic() - moment > RICORDA:
+        moment, site, item = _visti.get(url, (None, None, None))
+        if moment is None or monotonic() - moment > _durata(item):
             raise ValueError(
-                "Uno dei link non è tra gli annunci mostrati nell'ultima mezz'ora. "
+                "Uno dei link è scaduto o non è tra gli annunci mostrati. "
                 "Ripeti la ricerca con completa_outfit"
             )
-        rows.append(tuple(row))
+        rows.append((site, item))
+    if sum(isinstance(item, Variante) for _, item in rows) > taglia_amazon.MAX_PAGINE:
+        raise ValueError(
+            f"Scegli al massimo {taglia_amazon.MAX_PAGINE} capi Amazon da rileggere con l'account."
+        )
+    scadenza = min(sessione.scadenza, monotonic() + taglia_amazon.TEMPO)
+    for i, (site, item) in enumerate(rows):
+        if isinstance(item, Variante):
+            try:
+                rows[i] = site, await item.rileggi(prime, sessione, scadenza)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{exc} Togli https://www.amazon.it/dp/{item.asin} dai capi scelti per continuare senza questo articolo."
+                ) from exc
     return rows
 
 
@@ -307,7 +327,9 @@ async def completa_outfit(
         raise ValueError("Un outfit può avere al massimo 5 pezzi da comprare")
     prime = prime_salvato() if prime is None else prime
     genre = None if genere == "indifferente" else genere
-    kept = _ritrova(gia_scelti or [])
+    started = monotonic()
+    sessione = Sessione(started + TEMPO)
+    kept = await _ritrova(gia_scelti or [], prime, sessione)
     fixed = [item for _, item in kept]
     low, high = capi.fascia(budget, budget_tipo, priorita)
     spent = sum(item.minimo for item in fixed)
@@ -318,7 +340,6 @@ async def completa_outfit(
     names = list(dict.fromkeys(siti or ("vinted", "subito", "amazon")))
     reports, ranked, late = [], [], []
     taken = {_annuncio(item) for item in fixed}
-    started = monotonic()
     async with httpx.AsyncClient(timeout=12) as client:
         # Un pezzo alla volta, per non mandare troppe richieste insieme allo stesso sito.
         for pezzo, share in zip(pezzi, shares):
@@ -353,6 +374,7 @@ async def completa_outfit(
                     pezzo.evita,
                     prime=prime,
                     floor=floor,
+                    sessione=sessione,
                 )
                 if any(found.values()) or monotonic() - started >= TEMPO:
                     break
@@ -368,7 +390,7 @@ async def completa_outfit(
             *(capi._photo(client, item.foto) for _, item, *_ in shown)
         )
     for site, item, *_ in shown:
-        _ricorda(site, item)
+        _ricorda(site, item, sessione)
     number, groups, numbered, labels = 0, [], [], []
     for pezzo, report, pool in zip(pezzi, reports, pools):
         offers, pairs = [], []
@@ -390,10 +412,12 @@ async def completa_outfit(
             )
         limits = {s: r["limite"] for s, r in report.items() if "limite" in r}
         size_note = report.get("amazon", {}).get("nota_taglia")
+        doubtful = report.get("amazon", {}).get("da_verificare")
         groups.append(
             {"pezzo": pezzo.nome, "offerte": offers}
             | ({"siti_senza_risposta": limits} if limits else {})
             | ({"nota_taglia": size_note} if size_note else {})
+            | ({"amazon_da_verificare": doubtful} if doubtful else {})
         )
         numbered.append(pairs)
     data = {"budget": euro(budget), "pezzi": groups}
@@ -410,6 +434,7 @@ async def completa_outfit(
         )
     if absent := [name for name in missing if name not in late]:
         data["non_trovati"] = absent
+    data["come_mostrare"] = OUTFIT
     if not shown:
         return [data]
     combos = [] if missing else _proposte(numbered, fixed, low, high, prime)
@@ -438,7 +463,6 @@ async def completa_outfit(
         data["nota_budget"] = capi.nota_fascia(low, high, near)
     if stile:
         data["stile_richiesto"] = stile
-    data["come_mostrare"] = OUTFIT
     sheet = await asyncio.to_thread(
         capi.contact_sheet, photos, labels, (230, 290), max(map(len, pools))
     )
@@ -453,9 +477,11 @@ async def totale_outfit(
 ) -> dict[str, object]:
     """Rifà il conto di un outfit con gli annunci scelti tra quelli di completa_outfit.
     Usala quando la combinazione non è tra le proposte. link: i campi url degli annunci, uno per
-    pezzo. budget è quello totale, in centesimi, con lo stesso budget_tipo. costi_non_dichiarati_per usa l'ordine dei link."""
+    pezzo. Massimo 5 link, di cui al massimo 4 da rileggere con l’account Amazon.
+    budget è quello totale, in centesimi, con lo stesso budget_tipo. costi_non_dichiarati_per usa l'ordine dei link."""
     prime = prime_salvato() if prime is None else prime
-    items = [item for _, item in _ritrova(link)]
+    sessione = Sessione(monotonic() + taglia_amazon.TEMPO)
+    items = [item for _, item in await _ritrova(link, prime, sessione)]
     if len({item.valuta for item in items}) > 1:
         raise ValueError("Valute diverse")
     return _riepilogo(list(enumerate(items, 1)), budget, prime, budget_tipo)

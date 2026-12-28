@@ -20,9 +20,15 @@ from pydantic import Field
 
 from buywise.base.offers import Condition, Money
 from buywise.base.regions import COUNTRIES, COUNTRY, REGIONS, SITES
-from buywise.base.schede import OFFERTE, breve, dettaglio, euro
+from buywise.base.schede import (
+    OFFERTE,
+    breve,
+    dettaglio,
+    euro,
+    taglia_da_verificare,
+)
 from buywise.ricerca.markets import VUOTA, detail, fetch
-from buywise.vestiti.taglia_amazon import alla_taglia
+from buywise.vestiti.taglia_amazon import Sessione, alla_taglia
 from buywise.vestiti.taglie import (
     Capo,
     confronta_taglie,
@@ -224,6 +230,41 @@ def _title_colors(title):
         if count:
             found |= {*VINTED_COLORS[name], *_color_ids(name.split()[0])}
     return found
+
+
+# Parole con cui Amazon.it scrive spesso i colori, soprattutto delle scarpe.
+COLORI_INGLESI = {
+    "black": "nero",
+    "white": "bianco",
+    "grey": "grigio",
+    "gray": "grigio",
+    "navy": "blu navy",
+    "blue": "blu",
+    "red": "rosso",
+    "green": "verde",
+    "brown": "marrone",
+    "pink": "rosa",
+    "yellow": "giallo",
+    "orange": "arancione",
+    "purple": "viola",
+}
+
+
+def colore_principale(voluto, nome):
+    """Vero se il primo colore di un nome come «Core Black/White» è quello voluto. Se il
+    nome non si capisce il colore non è confermato."""
+    words = [COLORI_INGLESI.get(w, w) for w in re.findall(r"\w+", nome.casefold())]
+    # Il primo filtro è il più preciso: un «blu» qualsiasi non conferma un «blu scuro».
+    wanted = set(_color_ids(voluto)[:1])
+    if not wanted:
+        return voluto.casefold().strip() == nome.casefold().strip()
+    for n in range(len(words)):
+        for size in (2, 1):  # «blu scuro» prima di «blu».
+            if ids := _color_ids(" ".join(words[n : n + size])):
+                base = _color_ids(voluto.split()[0]) == _color_ids(voluto)
+                named = _title_colors(" ".join(words[n : n + size])) if base else ids
+                return bool(wanted & set(named))
+    return False
 
 
 def _other_genre(genre, item):
@@ -443,16 +484,25 @@ async def search(
     prime=None,
     floor=None,
     su_rifiuto=None,
+    sessione=None,
 ):
     """Cerca nei siti e tiene gli annunci che rispettano i vincoli, senza scaricare foto.
     filters segue l'ordine di _plan. recent chiede a Vinted prima gli annunci nuovi
     e ignora i risultati ricordati. floor è la spesa minima in centesimi.
     su_rifiuto riceve il sito appena rifiuta, senza aspettare gli altri.
     Restituisce l'esito e, per ogni sito, le coppie annuncio e taglia."""
+    color = filters[0]
     genre, kind, budget, condition = filters[2:6]
     report, plans = {}, []
     for site in sites:
-        if site not in SITES:
+        if (
+            site == "amazon"
+            and sessione
+            and sessione.fermo
+            and sessione.fermo["causa"] in ("verifica", "accesso", "interrotta")
+        ):
+            report[site] = dict(sessione.fermo)
+        elif site not in SITES:
             report[site] = {"limite": "Dominio non configurato"}
         elif (budget is not None or floor) and REGIONS[
             COUNTRIES[site]
@@ -497,14 +547,14 @@ async def search(
             (item, size_match(size, item, genre, kind) if size else True)
             for item in items
         ]
-        # Nella ricerca Amazon il prezzo è di una taglia qualsiasi: serve la scheda.
+        # Nella ricerca Amazon prezzo e disponibilità sono di una taglia qualsiasi.
         checked = bool(site == "amazon" and size and COUNTRIES[site] == "IT")
 
         def suits(item, fit, price=True):
             return not (
                 fit is False
                 or (genre and _other_genre(genre, item))
-                or item.disponibile is False
+                or (price and item.disponibile is False)
                 or (condition and item.condizione not in (condition, None))
                 or (price and budget is not None and item.minimo > budget)
                 or (price and floor and item.minimo < floor)
@@ -513,16 +563,22 @@ async def search(
 
         if checked:
             likely = [item for item, _ in pairs if suits(item, None, price=False)]
-            # Chi supera il budget va in fondo: nella taglia giusta può costare meno.
-            likely.sort(
-                key=lambda item: (
-                    budget is not None and item.minimo > budget,
-                    _distance(item.titolo, queries, filters[0], ()),
-                )
+            likely.sort(key=lambda item: _distance(item.titolo, queries, color, ()))
+            pairs, doubtful, status = await alla_taglia(
+                likely,
+                alternative(size),
+                genre,
+                kind == "scarpe",
+                prime,
+                color and (lambda name: colore_principale(color, name)),
+                lambda item: suits(item, True),
+                sessione,
             )
-            pairs, status = await alla_taglia(
-                client, likely, alternative(size), genre, kind == "scarpe", prime
-            )
+            if doubtful:
+                status["da_verificare"] = [
+                    taglia_da_verificare(item.titolo, link, size)
+                    for item, link in doubtful
+                ]
             report[site] |= status
         kept = [(item, fit) for item, fit in pairs if suits(item, fit)]
         report[site]["adatti"] = len(kept)
@@ -621,6 +677,7 @@ async def trova_capi(
     names = list(dict.fromkeys(siti or ("vinted", "subito", "amazon")))
     shown = limite or {1: 12, 2: 8}.get(len(names), 6)
     note = None
+    sessione = Sessione()
     async with httpx.AsyncClient(timeout=12) as client:
         for floor in dict.fromkeys((low, None)):
             report, found = await search(
@@ -632,6 +689,7 @@ async def trova_capi(
                 dislikes,
                 prime=prime_salvato() if prime is None else prime,
                 floor=floor,
+                sessione=sessione,
             )
             if any(found.values()) or budget_tipo == "almeno":
                 break
@@ -654,16 +712,20 @@ async def trova_capi(
         _row(number, site, item, fit, condizione, materiale, "" if fit else reason)
         for number, (site, item, (fit, reason)) in enumerate(chosen, 1)
     ]
+    doubtful = report.get("amazon", {}).pop("da_verificare", None)
     data = {"siti": report, "offerte": [breve(o) for o in offers]}
+    if doubtful:
+        data["amazon_da_verificare"] = doubtful
     if note:
         data["nota_budget"] = note
     if stile:
         data["stile_richiesto"] = stile
     if used:
         data["preferenze_usate"] = used
+    if offers or doubtful:
+        data["come_mostrare"] = OFFERTE
     if not offers:
         return [data]
-    data["come_mostrare"] = OFFERTE
     questions = [proposal] if proposal else []
     # Su Amazon non c'è un venditore a cui chiedere le misure.
     if any(fit is None and site != "amazon" for site, _, (fit, _) in chosen):
