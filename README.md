@@ -539,7 +539,7 @@ tests/                            test senza richieste ai siti
 
 </details>
 
-Il codice sta in `buywise/` e le prove in `tests/`. Le regole per gli agenti sono in [AGENTS.md](AGENTS.md). Aggiorna il README insieme agli strumenti. Le note in `BuyWise.md` restano locali.
+Il codice sta in `buywise/` e le prove in `tests/`. Per orientarti, parti da questa panoramica e dai [test](#test), poi consulta le sezioni che riguardano la modifica. Le regole per gli agenti sono in [AGENTS.md](AGENTS.md). Aggiorna il README insieme agli strumenti. Note di lavoro e revisioni restano fuori dal repository, nel vault privato di Obsidian. Per usare BuyWise non serve Obsidian.
 
 ## Test
 
