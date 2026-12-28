@@ -16,7 +16,6 @@ from buywise.ricerca.rischi import cerca_foto, leggi, solo_foto
 from buywise.ricerca.spedizione import SUBITO_PREPARAZIONE, opzioni_subito, stima
 from buywise.siti.amazon import amazon
 from buywise.siti.subito import subito
-from buywise.siti.trovaprezzi import ricerca_manuale
 from buywise.siti.vinted import vinted
 
 PARSERS = {"vinted": vinted, "subito": subito, "amazon": amazon}
@@ -85,9 +84,6 @@ async def _fetch(client, site, query, extra, path, prime):
         return await client.send(request)
 
     try:
-        if site == "trovaprezzi":
-            target = urlsplit(url)
-            return [], ricerca_manuale(query, target.netloc, target.path, param)
         response = await asyncio.wait_for(send(request), timeout=15)
         if (
             response.next_request

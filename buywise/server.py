@@ -20,8 +20,6 @@ from buywise.base.schede import OFFERTE, breve, dettaglio
 from buywise.carrello import cart
 from buywise.ricerca import prezzi
 from buywise.ricerca.markets import detail, fetch
-from buywise.siti.keepa import enrich, history
-from buywise.siti.trovaprezzi import importa_trovaprezzi
 from buywise.vestiti import capi, outfit, palette, taglie
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -82,10 +80,9 @@ Se l'utente ripete o sceglie un colore o un materiale per un capo, proponi una v
 Se vuole sapere quali colori gli stanno bene chiedi un selfie alla luce naturale e usa
 consiglia_palette. Si salvano solo i colori e solo se accetta.
 Evita doppioni e doppie spedizioni.
-Un link di ricerca manuale non prova prezzo e disponibilità.
+Un link di ricerca non prova prezzo e disponibilità.
 Se l'utente accetta nuovo e usato, o chiede se il prezzo è giusto, usa valuta_prezzo sulle opzioni
 che consigli prima di rispondere. Chiudi dicendo se conviene il nuovo o l'usato e perché.
-Keepa è un riferimento storico sul prezzo, non su spedizione e stato.
 Scrivi solo ciò che aiuta a scegliere, in poche parole. Segui come_mostrare, se c'è. Copia prezzo, spedizione e arrivo come sono scritti.
 Se un dato manca scrivi "non dichiarato", non inventarlo.
 Se l'utente parte da un obiettivo, come pulire il PC o sbiancare i denti, e Amazon è la
@@ -101,11 +98,7 @@ Per più articoli mostra prima ogni articolo con prezzo e venditore. Dopo l'appr
 aggiungi_lista_al_carrello_amazon una sola volta, e di nuovo solo per gli eventuali rimanenti.
 """,
 )
-Site = (
-    Literal["amazon", "subito", "vinted", "trovaprezzi"]
-    if "trovaprezzi" in SITES
-    else Literal["amazon", "subito", "vinted"]
-)
+Site = Literal["amazon", "subito", "vinted"]
 read = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 local = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
@@ -171,11 +164,11 @@ async def cerca(
     controlla la scheda e dillo.
     prime: se l'utente ha Amazon Prime, ometti solo se non lo sai.
     Restituisce i dati essenziali da mostrare. esteso dà invece tutti i campi, in centesimi,
-    utili per confronta. minuti_fa indica risultati ricordati. Keepa automatico sui primi due ASIN se configurato."""
+    utili per confronta. minuti_fa indica risultati ricordati."""
     if not 1 <= len(query.strip()) <= 150:
         raise ValueError("Specificare un prodotto in 1-150 caratteri")
     prime = taglie.prime_salvato() if prime is None else prime
-    sites = list(dict.fromkeys(siti or [s for s in SITES if s != "trovaprezzi"]))
+    sites = list(dict.fromkeys(siti or SITES))
     output = {}
     currency = REGIONS[COUNTRY].currency
     for site in sites:
@@ -211,13 +204,10 @@ async def cerca(
             output[site]["da_verificare"] = maybe[:limite]
         if not esteso:
             data = output[site]
-            if not data.get("manuale"):
-                data.pop("ricerca", None)
+            data.pop("ricerca", None)
             for key in ("http", "schede", "escluse"):
                 if data["offerte"]:
                     data.pop(key, None)
-        if site == "amazon":
-            await enrich(output[site])
         if not esteso:
             for key in {"offerte", "da_verificare"} & output[site].keys():
                 output[site][key] = [breve(o) for o in output[site][key]]
@@ -262,19 +252,6 @@ mcp.tool(
         readOnlyHint=False, destructiveHint=True, openWorldHint=False
     )
 )(avvisi.elimina_ricerca)
-
-if "trovaprezzi" in SITES:
-    mcp.tool(annotations=local)(importa_trovaprezzi)
-
-
-@mcp.tool(annotations=read)
-async def storico_amazon(
-    asin: Annotated[str, Field(pattern=r"^[A-Za-z0-9]{10}$")],
-    giorni: Annotated[int, Field(ge=1, le=365)] = 90,
-) -> dict[str, object]:
-    """Consulta Keepa per un ASIN nel mercato Amazon configurato. Con chiave consuma crediti API.
-    Senza chiave restituisce il link al grafico nei mercati supportati."""
-    return await history(asin.upper(), giorni)
 
 
 @mcp.tool(annotations=read)

@@ -47,6 +47,16 @@ class ConfigTests(unittest.TestCase):
         config = load_config(self.source)
         self.assertEqual(config["regions"]["IT"]["amazon"], "www.amazon.it")
 
+    def test_old_personal_copy_still_loads(self):
+        old = self.source.read_text(encoding="utf-8").replace(
+            "[regions.IT]\n", '[regions.IT]\nvecchio_id = 8\nvecchio = "www.example.org"\n'
+        )
+        old += '\n[search.vecchio]\npath = "/"\nparam = "q"\n'
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "domains.toml"
+            path.write_text(old, encoding="utf-8")
+            self.assertEqual(load_config(path), load_config(self.source))
+
     def test_reject_invalid_marketplace_domains(self):
         original = self.source.read_text(encoding="utf-8")
         self.assertIn("www.amazon.it", original)

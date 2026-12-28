@@ -4,13 +4,27 @@ BuyWise cerca offerte su Amazon, Vinted e Subito da Claude, Codex e altri client
 
 | Cosa puoi chiedere | Come funziona |
 | --- | --- |
-| «Conviene questo mouse usato a 50 €?» | [Prezzi e confronto](#confronta-due-offerte) con annunci simili, spese e storico Keepa |
+| «Voglio pulire il mio PC spendendo poco» | [Lista di articoli](#esempio-voglio-pulire-il-mio-pc) scelta per te e, dopo il tuo sì, messa nel carrello Amazon.it |
+| «Conviene questo mouse usato a 50 €?» | [Prezzi e confronto](#confronta-due-offerte) con annunci simili e spese |
 | «Cerco questi jeans, ma bianchi» | [Ricerca da foto](#trova-un-capo-da-una-foto), taglie e preferenze |
 | «Cosa abbino a questa giacca con 80 €?» | [Outfit](#completa-un-outfit) con foto e costo totale |
 | «Avvisami se trovi questa giacca sotto i 40 €» | [Ricerche salvate](#ricerche-salvate-con-avviso) su Vinted e Subito |
 | «Aggiungi il 44 nero se costa al massimo 80 €» | [Verifica della variante](#il-prezzo-amazon-della-tua-taglia) e [carrello](#carrello-amazonit-su-macos) |
 
 [Installazione](#installazione) · [Docker](#docker-facoltativo) · [Paesi](#domini-paese-e-valuta) · [Codice](#panoramica-per-chi-lavora-al-progetto) · [Test](#test)
+
+## Esempio: «Voglio pulire il mio PC»
+
+> «Voglio pulire il mio PC fisso, non lo faccio da anni. Vorrei spendere poco.»
+
+1. L’assistente chiede solo ciò che cambia la scelta, per esempio che cosa hai già in casa.
+2. Cerca su Amazon e propone una lista minima con prezzo, venditore e arrivo di ogni articolo.
+3. Dopo il tuo sì, BuyWise mette gli articoli approvati nel tuo carrello Amazon.it.
+4. Ricevi una guida di 3–5 passi per usarli senza fare danni. Controlli il carrello e, se vuoi, compri tu.
+
+Funziona anche con altri obiettivi. Per riempire il carrello servono un Mac, Chrome e il [servizio del carrello](#carrello-amazonit-su-macos). Senza, ricevi comunque la lista con i link.
+
+Il 27/12/2026 questa richiesta è stata provata su Amazon.it con tre articoli, aggiunti uno alla volta. L’aggiunta di tutta la lista in un solo passo è stata provata solo in simulazione.
 
 ## Installazione
 
@@ -37,7 +51,7 @@ Chiudi Claude con Cmd+Q e riaprilo. In Codex avvia una nuova sessione. Riavvia a
 
 L’installazione locale usa direttamente i file del progetto. Dopo modifiche al codice riapri le app. Per aggiornare anche le dipendenze riesegui `sh installa.sh`. Se usi il carrello riavvia il servizio con `buywise carrello`. Se sposti la cartella ripeti l’installazione e i comandi dei servizi attivi, compresi `buywise avvisi` e, per Claude con Docker, `python3 -m buywise.collega --docker`.
 
-Quando questa versione sarà disponibile su `main` potrai installarla direttamente da GitHub.
+Puoi anche installare la versione pubblicata direttamente da GitHub.
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/benjibeppe/buywise-mcp/main/installa.sh | sh
@@ -49,7 +63,7 @@ Per disinstallare, disattiva carrello e avvisi, rimuovi la voce `buywise` dai fi
 
 ### Impostazioni
 
-Scrivi paese e chiavi in `~/.buywise/.env`, una riga per `NOME=valore`. Claude, Codex e avvisi condividono le impostazioni. Riapri le app dopo ogni modifica. Docker legge il file `.env` accanto a `compose.yaml`.
+Scrivi il paese e le altre impostazioni in `~/.buywise/.env`, una riga per `NOME=valore`. Claude, Codex e avvisi condividono le impostazioni. Riapri le app dopo ogni modifica. Docker legge il file `.env` accanto a `compose.yaml`.
 
 BuyWise non autentica chi si collega. Fuori da Docker rifiuta un `BUYWISE_HOST` diverso dall’indirizzo locale. Chi accede al server può usare anche gli strumenti del carrello se li hai attivati.
 
@@ -161,29 +175,6 @@ Con meno di 8 annunci o prezzi molto dispersi il giudizio è indicativo. BuyWise
 Per il primo annuncio il riferimento è il nuovo meno caro su Amazon o, se manca, il ricondizionato. Sotto il 20% di risparmio BuyWise consiglia il negozio, dal 35% l’usato. Nel mezzo contano anche igiene, sicurezza e batterie. L’usato Amazon resta separato dal ricondizionato.
 
 Se mancano spese, il calcolo prova 5 € in più per offerta. Quando il consiglio cambia risponde «dipende», altrimenti indica fino a quale cifra resta valido. Per gli acquisti da privati consulta le indicazioni su [garanzia legale](https://europa.eu/youreurope/citizens/consumers/shopping/guarantees-returns/indexamp_it.htm) e recesso. Su Vinted controlla il termine di [2 giorni](https://www.altroconsumo.it/vita-privata-famiglia/servizi-e-contratti/news/problemi-vinted) per segnalare problemi.
-
-### Quanto conviene il prezzo di oggi?
-
-Per le prime due offerte Amazon, `keepa_90g` confronta il prezzo con la media ponderata e il minimo a 90 giorni su [Keepa](https://keepa.com/api-docs/statistics-object.html). Con una media di 100 € e un prezzo di 80 € lo scarto è −20%. Spedizione e variante vanno controllate a parte.
-
-Senza chiave ricevi il link al grafico nei mercati supportati. Per il confronto automatico serve un [piano API Keepa](https://keepa.com/api). Salva `KEEPA_API_KEY` in `~/.buywise/.env` e riapri le app. Evita di inserirla in `domains.toml`, Git o chat.
-
-Ogni ricerca può consumare fino a due [richieste prodotto](https://keepa.com/api-docs/product.html). `riferimento` indica se la media riguarda il nuovo o, in mancanza di dati, il prezzo di Amazon. Per l’usato conta solo lo storico dell’usato. La cache dura un’ora e un timeout lascia disponibili le offerte. `storico_amazon` effettua una richiesta separata per `asin` e `giorni` da 1 a 365. Segue il mercato Amazon, esclusa l’Australia.
-
-### Trovaprezzi (facoltativo)
-
-BuyWise genera un link e importa dati forniti da te. Per l’accesso automatico le [condizioni di Trovaprezzi](https://www.trovaprezzi.it/termini-condizioni) richiedono un’autorizzazione scritta. In Italia imposta `BUYWISE_TROVAPREZZI=1` in `~/.buywise/.env`, riapri le app e includi `"trovaprezzi"` in `siti`.
-
-Passa a `importa_trovaprezzi` il link pubblico del negozio in `url` e l’offerta in `testo`.
-
-```text
-Mouse USB
-50,00 €
-+ Sped. 4,99 €
-Tot. 54,99 €
-```
-
-Accetta anche CSV con intestazione `titolo;url;prezzo`. Inserisci euro e ricevi centesimi utilizzabili in `confronta`.
 
 ### Venditori a rischio e annunci civetta
 
@@ -455,7 +446,7 @@ Claude usa un container temporaneo con `docker compose run --rm`. Gli altri clie
 
 Con il carrello del Mac collegato, Docker disattiva le [ricerche pubbliche su Amazon](#limiti-delle-richieste-ad-amazon). Il container e il Mac non condividono il freno. Senza carrello Docker può cercare su Amazon, ma evita ricerche simultanee dalle app locali.
 
-Chi ha accesso a Docker può leggere le variabili del container, incluse le chiavi. I file copiati nell’immagine sono leggibili dall’utente del servizio. In caso di `PermissionError` su `buywise/domains.toml` verifica i permessi sul computer. Compose monta il file in sola lettura.
+Chi ha accesso a Docker può leggere le variabili del container. I file copiati nell’immagine sono leggibili dall’utente del servizio. In caso di `PermissionError` su `buywise/domains.toml` verifica i permessi sul computer. Compose monta il file in sola lettura.
 
 ### ChatGPT sul web e sul telefono
 
@@ -524,7 +515,7 @@ buywise/
   server.py, cli.py, collega.py   avvio, comando buywise, collegamento alle app
   domains.toml                    domini dei siti
   base/                           ciò che usano tutti
-  siti/                           lettura di Amazon, Vinted, Subito, Keepa, Trovaprezzi
+  siti/                           lettura di Amazon, Vinted e Subito
   ricerca/                        ricerca, prezzi, spedizione, rischi
   vestiti/                        capi, taglie, outfit, colori
   carrello/                       carrello Amazon.it
@@ -561,7 +552,7 @@ Per includere Chrome su pagine simulate usa `BUYWISE_TEST_CHROME=1 uv run --pyth
 <details>
 <summary>Copertura e limiti delle prove</summary>
 
-- Simulazioni locali con Chrome e pagine inventate, compresi liste del carrello e calcoli Keepa con chiave. Docker verificato in isolamento via HTTP con e senza coda simulata.
+- Simulazioni locali con Chrome e pagine inventate, comprese le liste del carrello. Docker verificato in isolamento via HTTP con e senza coda simulata.
 - Su Mac il 27/12/2026 sono stati provati Claude, Codex CLI, `cerca`, `trova_capi` con provino, lettura del carrello ed elenco strumenti via stdio e HTTP. Estensione IDE, app ChatGPT e [ChatGPT sul telefono](#chatgpt-sul-web-e-sul-telefono) restano da verificare.
 - La ricerca «Logitech MX Master 3S» del 27/12/2026 ha ricevuto HTTP 200 dal Mac su [Vinted](https://www.vinted.it/) (95 annunci con taglia in `dettagli` quando presente), [Subito](https://www.subito.it/) (23) e [Amazon](https://www.amazon.it/) (39). Amazon ha risposto anche con HTTP 503 dal cloud e in una prova diretta. Le prove reali riguardano l’Italia.
 - Su Amazon.it sono riuscite l’aggiunta e la rimozione di un articolo il 27/12/2026, tre aggiunte singole e una prova da 10 unità. L’aggiunta in lista è stata provata solo in simulazione. La verifica della taglia con account è riuscita una volta il 28/12/2026. Le correzioni successive sono state provate su pagine simulate.
@@ -572,11 +563,9 @@ Per includere Chrome su pagine simulate usa `BUYWISE_TEST_CHROME=1 uv run --pyth
 
 Il servizio macOS usa [Playwright per Python](https://github.com/microsoft/playwright-python) con Chrome.
 
-La base è **WorthPick MCP**, prototipo locale dello stesso progetto senza URL pubblico. Da qui derivano lo [script di avvio](avvia.command), la configurazione Docker, il [parser Amazon](buywise/siti/amazon.py) e la logica di confronto tra offerte complete. I moduli Vinted, Subito, Keepa e Trovaprezzi sono stati scritti per BuyWise.
+La base è **WorthPick MCP**, prototipo locale dello stesso progetto senza URL pubblico. Da qui derivano lo [script di avvio](avvia.command), la configurazione Docker, il [parser Amazon](buywise/siti/amazon.py) e la logica di confronto tra offerte complete. I moduli Vinted e Subito sono stati scritti per BuyWise.
 
 Il server usa [FastMCP dell’SDK Python MCP](https://github.com/modelcontextprotocol/python-sdk), [HTTPX](https://github.com/encode/httpx), [Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/) e [Pydantic](https://github.com/pydantic/pydantic). Le dipendenze installate direttamente sono in [pyproject.toml](pyproject.toml).
-
-[Amazon LYR di Ishan Parihar](https://github.com/ishan-parihar/amazon-lyr) (MIT) è stato usato in una prova separata. [pyVinted](https://github.com/herissondev/vinted-api-wrapper) è stato valutato come possibile alternativa. Nessuno dei due è incluso nel server.
 
 ## Licenza
 

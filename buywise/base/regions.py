@@ -1,7 +1,7 @@
 import os
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,18 +13,18 @@ class Region:
     amazon: str = ""
     vinted: str = ""
     subito: str = ""
-    trovaprezzi: str = ""
-    keepa_id: int | None = None
 
 
 def load_config(path: Path):
     with path.open("rb") as file:
         config = tomllib.load(file)
-    if (
-        config["keepa_api_host"] != "api.keepa.com"
-        or config["keepa_web_host"] != "keepa.com"
-    ):
-        raise ValueError("Host Keepa non autorizzato")
+    # Una copia personale più vecchia può contenere siti e voci non più usati.
+    known = {field.name for field in fields(Region)}
+    config["search"] = {k: v for k, v in config["search"].items() if k in known}
+    config["regions"] = {
+        code: {k: v for k, v in row.items() if k in known}
+        for code, row in config["regions"].items()
+    }
     for site, search in config["search"].items():
         if not re.fullmatch(r"/[a-zA-Z0-9_./-]*", search["path"]):
             raise ValueError("Percorso di ricerca non valido")
@@ -50,8 +50,6 @@ if COUNTRY not in REGIONS:
 COUNTRIES = {}
 SITES = {}
 for site, search in CONFIG["search"].items():
-    if site == "trovaprezzi" and os.getenv("BUYWISE_TROVAPREZZI") != "1":
-        continue
     code = (os.getenv(site.upper() + "_COUNTRY") or COUNTRY).upper()
     if code not in REGIONS:
         raise ValueError(f"Paese non configurato per {site}")

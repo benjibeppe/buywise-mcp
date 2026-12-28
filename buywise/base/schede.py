@@ -296,8 +296,6 @@ def breve(row):
         "nota": note,
         "da_verificare": checks,
         "disponibile": False if row.get("disponibile") is False else None,
-        "keepa_90g": row.get("keepa_90g"),
-        "grafico": row.get("grafico"),
     }
     return {k: v for k, v in data.items() if v not in (None, "", [])}
 
