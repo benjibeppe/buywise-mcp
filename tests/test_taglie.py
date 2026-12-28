@@ -74,6 +74,36 @@ class SizeTests(unittest.TestCase):
             self.check("EUR 44", text, "", "uomo", False, shoes=True)
             self.check("EUR 44 2/3", text, "", "uomo", True, shoes=True)
 
+    def test_frazione_senza_unita_nel_titolo_delle_scarpe(self):
+        for titolo in (
+            "Gazelle 44⅔",
+            "Gazelle 44 2/3",
+            "Gazelle 44½",
+            "Gazelle 44 1/3",
+            "44 EU, 44⅔",
+        ):
+            self.check("EUR 44", "44 EU", titolo, "uomo", None, shoes=True)
+        for titolo in ("Gazelle JI2060", "Air 42", "Modello AB44⅔", "Modello 144⅔"):
+            self.check("EUR 44", "44 EU", titolo, "uomo", True, shoes=True)
+        self.check("EUR 44 2/3", "", "Gazelle 44⅔", "uomo", None, shoes=True)
+        self.check("EUR 44 2/3", "44⅔ EU", "Gazelle 44⅔", "uomo", True, shoes=True)
+
+    def test_frazioni_con_unita_straniere(self):
+        for titolo in (
+            "Nike EU 44 US 10 1/2",
+            "Nike US 10 1/2",
+            "Nike EU 44, 28 1/2 cm",
+            "UK: 10½",
+            "USA 10½",
+            "JP 28½",
+            "cm: 28 1/2",
+        ):
+            self.check("EUR 44", "44", titolo, "uomo", True, shoes=True)
+        self.check(
+            "EUR 45 1/3", "45⅓ EU", "EU 45 1/3 UK 10 1/2", "uomo", True, shoes=True
+        )
+        self.check("EUR 44", "44 EU", "44 2/3 UK 10", "uomo", None, shoes=True)
+
     def test_prices_are_not_sizes(self):
         for text in (
             "EUR 42,50",
@@ -247,6 +277,17 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             taglie.salva_preferenze(prime=True)
         self.assertEqual(self.file.read_text(), "{rotto")
+
+    async def test_suola_in_centimetri_non_cambia_numero(self):
+        annuncio = {
+            "dichiarato": {"taglia": "44 EU"},
+            "offerta": {"titolo": "Nike", "dettagli": "Suola interna 28 1/2 cm"},
+        }
+        with patch.object(taglie, "detail", return_value=annuncio):
+            risultato = await taglie.valuta_taglia(
+                "scarpe", url="https://example.com/x", mia_taglia="EUR 44"
+            )
+        self.assertEqual(risultato["dalla_taglia"], "stesso numero")
 
     async def test_verdict_from_listing(self):
         self.assertEqual(

@@ -87,6 +87,7 @@ PREFISSI = {
 }
 # Le scarpe adidas usano i terzi: un 44 2/3 non è un 44.
 FRAZIONI = {"1/3": ".3", "⅓": ".3", "1/2": ".5", "½": ".5", "2/3": ".7", "⅔": ".7"}
+_FRAZIONE = re.compile(r"\b(\d{2})\s*(1/3|1/2|2/3|[⅓½⅔])(?!\d)")
 VICINA = "taglia diversa ma vicina"
 COMPATIBILE = "compatibile secondo la conversione"
 SENZA_LUNGHEZZA = "vita giusta, lunghezza della gamba non dichiarata"
@@ -107,8 +108,7 @@ def leggi(testo, titolo=False):
     """Taglie dichiarate, per sistema. In un titolo i numeri nudi e le lettere
     contano solo dopo una dicitura come "taglia"."""
     testo = IMPORTI.sub(" ", " ".join(testo.split()))
-    testo = re.sub(
-        r"\b(\d{2})\s*(1/3|1/2|2/3|[⅓½⅔])(?!\d)",
+    testo = _FRAZIONE.sub(
         lambda m: m[1] + FRAZIONI[m[2]],
         testo,
     )
@@ -202,6 +202,30 @@ def _numeri_scarpe(taglie):
     }
 
 
+def _frazioni_titolo(titolo):
+    # Una frazione isolata è un indizio di conflitto, mai una conferma da sola.
+    return {
+        m[1] + FRAZIONI[m[2]]
+        for m in _FRAZIONE.finditer(titolo)
+        if not titolo[m.end() : m.end() + 1].isalnum()
+        # In "44 2/3 UK 10" UK introduce la misura successiva.
+        and not re.search(
+            r"\b(?:UK|USA?|JP|CM)\s*:?\s*$", titolo[: m.start()], re.IGNORECASE
+        )
+        and not re.match(r"\s*cm\b", titolo[m.end() :], re.IGNORECASE)
+    }
+
+
+def avviso_misura_scarpe(taglie, titolo):
+    richieste = set().union(*(_numeri_scarpe(leggi(t)) for t in taglie))
+    indicate = _numeri_scarpe(leggi(titolo, titolo=True)) | _frazioni_titolo(titolo)
+    if not richieste or not indicate:
+        return None
+    if len(indicate) > 1:
+        return "multiple"
+    return "diversa" if richieste.isdisjoint(indicate) else None
+
+
 def confronta_taglie(voluta, etichetta, titolo="", genere=None, scarpe=False):
     """Esito e motivo. True se la stessa taglia è dichiarata senza dubbi, False se è
     lontana, None se va verificata."""
@@ -220,6 +244,8 @@ def confronta_taglie(voluta, etichetta, titolo="", genere=None, scarpe=False):
         nostri, loro = _numeri_scarpe(volute), _numeri_scarpe(dichiarate)
         if not nostri or not loro:
             return None, "numero non dichiarato"
+        if nostri & loro and _frazioni_titolo(titolo) - nostri:
+            return None, DISCORDI
         uguali = [bool(nostri & n) for fonte in fonti if (n := _numeri_scarpe(fonte))]
         if any(uguali):
             return (True, "stesso numero") if all(uguali) else (None, DISCORDI)
