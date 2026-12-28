@@ -57,8 +57,9 @@ va mostrato.
 Taglia: 🟢 se valuta_taglia dice probabile, 🟡 da verificare, 🔴 improbabile. Nessun'altra emoji.
 Su Amazon prezzo, arrivo e venditore sono già quelli della taglia indicata. Non proporre mai il
 prezzo di un'altra taglia. Riporta nota_taglia se c'è.
+Mostra amazon_fuori_budget a parte, con prezzo, taglia e link. Escludilo da consigli e totali.
 Se c'è amazon_da_verificare aggiungi dopo le schede «### Su Amazon, da verificare», con un elenco
-di [titolo](url) e il testo di «prezzo». Non dire quanto costano, quando arrivano o se sono
+di [titolo](url) e il testo di «prezzo» con l’eventuale avviso sulla taglia. Non dire quanto costano, quando arrivano o se sono
 disponibili, non confrontarli e non proporre di aggiungerli al carrello prima di averli letti.
 Se nelle foto si legge un'etichetta con una taglia diversa da quella dichiarata scrivi 🔴 e quale.
 Solo se l'utente chiede di confrontare usa una sola tabella, con queste righe e al massimo 3
@@ -100,7 +101,8 @@ riga. Venditore: copialo da foto_annuncio, o scrivi «non controllato», e ripor
 valuta_taglia dice probabile, 🟡 da verificare, 🔴 improbabile o etichetta
 diversa nelle foto. Nessun'altra emoji. Su Amazon prezzo, arrivo e venditore sono già quelli
 della taglia indicata: non proporre mai il prezzo di un'altra taglia. Riporta nota_taglia se
-c'è. amazon_da_verificare: elenca [titolo](url) con il testo di «prezzo» sotto il pezzo, fuori da
+c'è. Mostra amazon_fuori_budget separatamente sotto il pezzo, fuori da totali e proposte.
+amazon_da_verificare: riporta l’eventuale avviso sulla taglia ed elenca [titolo](url) con il testo di «prezzo» sotto il pezzo, fuori da
 totali e proposte, senza prezzi o disponibilità. Se non ci sono
 proposte di' quanto serve almeno, quale pezzo manca o nota_proposte, e proponi una sola modifica. Altri outfit
 solo se l'utente li chiede."""
@@ -141,7 +143,20 @@ def euro(cents, currency="EUR"):
     return f"{text} {'€' if currency == 'EUR' else currency}"
 
 
-def taglia_da_verificare(titolo, url, taglia):
+def taglia_fuori_budget(item):
+    """Il limite può essere superato anche per il solo costo minimo di spedizione."""
+    riga = {
+        "titolo": item.titolo,
+        "url": str(item.url),
+        "taglia": item.taglia,
+        "prezzo": euro(item.prezzo, item.valuta),
+    }
+    if item.minimo > item.prezzo:
+        riga["minimo"] = euro(item.minimo, item.valuta)
+    return riga
+
+
+def taglia_da_verificare(titolo, url, taglia, misura=None, motivo=None):
     """Un articolo Amazon di cui non si conosce il prezzo nella taglia chiesta. Solo il
     link: prezzo, arrivo e disponibilità della ricerca sono di un'altra taglia."""
     sizes = re.sub(r"^EUR?\s+", "", taglia.strip(), flags=re.IGNORECASE)
@@ -152,7 +167,14 @@ def taglia_da_verificare(titolo, url, taglia):
         name = f"del {sizes}"
     else:
         name = f"della taglia {sizes}"
-    return {"titolo": titolo, "url": url, "prezzo": f"Prezzo {name} da verificare"}
+    riga = {"titolo": titolo, "url": url, "prezzo": f"Prezzo {name} da verificare"}
+    if misura == "multiple":
+        riga["avviso"] = "Il titolo dell’annuncio indica più taglie."
+    elif misura == "diversa":
+        riga["avviso"] = "Il titolo dell’annuncio indica un’altra taglia."
+    if motivo:
+        riga["motivo"] = motivo
+    return riga
 
 
 def _giorno(value):

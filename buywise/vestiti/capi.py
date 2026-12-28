@@ -26,11 +26,13 @@ from buywise.base.schede import (
     dettaglio,
     euro,
     taglia_da_verificare,
+    taglia_fuori_budget,
 )
 from buywise.ricerca.markets import VUOTA, detail, fetch
 from buywise.vestiti.taglia_amazon import Sessione, alla_taglia
 from buywise.vestiti.taglie import (
     Capo,
+    avviso_misura_scarpe,
     confronta_taglie,
     prime_salvato,
     priorita,
@@ -564,9 +566,10 @@ async def search(
         if checked:
             likely = [item for item, _ in pairs if suits(item, None, price=False)]
             likely.sort(key=lambda item: _distance(item.titolo, queries, color, ()))
+            taglie = alternative(size)
             pairs, doubtful, status = await alla_taglia(
                 likely,
-                alternative(size),
+                taglie,
                 genre,
                 kind == "scarpe",
                 prime,
@@ -576,9 +579,26 @@ async def search(
             )
             if doubtful:
                 status["da_verificare"] = [
-                    taglia_da_verificare(item.titolo, link, size)
-                    for item, link in doubtful
+                    taglia_da_verificare(
+                        item.titolo,
+                        link,
+                        size,
+                        avviso_misura_scarpe(taglie, item.titolo)
+                        if kind == "scarpe"
+                        else None,
+                        motivo,
+                    )
+                    for item, link, motivo in doubtful
                 ]
+            fuori = [
+                taglia_fuori_budget(item)
+                for item, fit in pairs
+                if budget is not None
+                and item.minimo > budget
+                and suits(item, fit, price=False)
+            ]
+            if fuori:
+                status["fuori_budget"] = fuori
             report[site] |= status
         kept = [(item, fit) for item, fit in pairs if suits(item, fit)]
         report[site]["adatti"] = len(kept)
@@ -716,13 +736,15 @@ async def trova_capi(
     data = {"siti": report, "offerte": [breve(o) for o in offers]}
     if doubtful:
         data["amazon_da_verificare"] = doubtful
+    if fuori := report.get("amazon", {}).pop("fuori_budget", None):
+        data["amazon_fuori_budget"] = fuori
     if note:
         data["nota_budget"] = note
     if stile:
         data["stile_richiesto"] = stile
     if used:
         data["preferenze_usate"] = used
-    if offers or doubtful:
+    if offers or doubtful or fuori:
         data["come_mostrare"] = OFFERTE
     if not offers:
         return [data]

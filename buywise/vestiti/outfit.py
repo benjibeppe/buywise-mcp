@@ -413,11 +413,13 @@ async def completa_outfit(
         limits = {s: r["limite"] for s, r in report.items() if "limite" in r}
         size_note = report.get("amazon", {}).get("nota_taglia")
         doubtful = report.get("amazon", {}).get("da_verificare")
+        fuori = report.get("amazon", {}).get("fuori_budget")
         groups.append(
             {"pezzo": pezzo.nome, "offerte": offers}
             | ({"siti_senza_risposta": limits} if limits else {})
             | ({"nota_taglia": size_note} if size_note else {})
             | ({"amazon_da_verificare": doubtful} if doubtful else {})
+            | ({"amazon_fuori_budget": fuori} if fuori else {})
         )
         numbered.append(pairs)
     data = {"budget": euro(budget), "pezzi": groups}

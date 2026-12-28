@@ -26,7 +26,7 @@ CANDIDATI = 2  # Articoli da verificare, uno alla volta.
 PAGINE = 2  # Per articolo: la scheda trovata e, se serve, quella della taglia.
 MAX_PAGINE = CANDIDATI * PAGINE  # Anche con più pezzi e fasce di prezzo.
 MOSTRATI = 4  # Articoli non verificati da mostrare come semplici link.
-TEMPO = 10  # Secondi per ricerca. Alcuni client MCP chiudono le chiamate dopo 60.
+TEMPO = 20  # Secondi per ricerca. Alcuni client MCP chiudono le chiamate dopo 60.
 MINIMO = 3  # Con meno secondi una pagina non farebbe in tempo a rispondere.
 RICORDA = 300
 MAX_RICORDATE = 100
@@ -47,9 +47,10 @@ NEL_CONTAINER = "Prezzi Amazon della taglia non verificati: si leggono solo dal 
 class Fermo(Exception):
     """Il percorso Amazon si interrompe. Nessun altro tentativo."""
 
-    def __init__(self, messaggio, causa):
+    def __init__(self, messaggio, causa, fase=None):
         super().__init__(messaggio)
         self.causa = causa
+        self.fase = fase
 
 
 class Sessione:
@@ -89,17 +90,23 @@ async def _scheda(asin, prime, scadenza, sessione):
         raise Fermo("Limite di schede Amazon per questa richiesta", "limite_schede")
     resta = scadenza - monotonic()
     if resta < MINIMO:
-        raise Fermo("Tempo esaurito per le taglie Amazon", "timeout")
+        raise Fermo(
+            "Tempo insufficiente per aprire un’altra scheda Amazon",
+            "timeout",
+            "prima_invio",
+        )
     job = Job(
         action="variant_preview", asin=asin, prime=prime, scade=time.time() + resta
     )
     sessione.pagine += 1
     dati = await submit(job, resta)
     if dati == UNKNOWN:
-        raise Fermo("Tempo esaurito per le taglie Amazon", "timeout")
+        raise Fermo(
+            "Esito della lettura Amazon sconosciuto", "servizio", "esito_sconosciuto"
+        )
     if "errore" in dati:
         causa = "servizio" if dati == UNAVAILABLE else dati.get("causa", "servizio")
-        raise Fermo(str(dati["errore"]), causa)
+        raise Fermo(str(dati["errore"]), causa, dati.get("fase"))
     if dati.get("asin") != asin:
         raise Fermo("Risposta del servizio non riconosciuta", "servizio")
     if not consenso.attivo():
@@ -268,6 +275,9 @@ class _Ricerca:
         self.prime, self.colore = prime, colore
         self.scadenza, self.sessione = scadenza, sessione
         self.link = None
+        self.contrasti = (
+            set()
+        )  # Il confronto dipende dalla taglia chiesta per questo pezzo.
         self.risolte = set()  # Varianti confermate o dichiarate non disponibili.
 
     def gia_risolto(self, asin):
@@ -332,15 +342,15 @@ class _Ricerca:
                 continue
             offerta = _offerta(dati, taglia)
             taglie, genere, scarpe = self.criteri
-            if (
-                offerta
-                and self.nel_colore(gruppo, offerta)
-                and any(
-                    confronta_taglie(t, taglia, offerta.titolo, genere, scarpe)[0]
-                    is True
-                    for t in taglie
-                )
+            if not offerta:
+                continue
+            if not any(
+                confronta_taglie(t, taglia, offerta.titolo, genere, scarpe)[0] is True
+                for t in taglie
             ):
+                self.contrasti.add(codice)
+                continue
+            if self.nel_colore(gruppo, offerta):
                 self.risolte.add(codice)
                 return offerta
         return None
@@ -390,6 +400,8 @@ async def alla_taglia(
                 continue
             fermo = True
             motivo = {"limite": str(exc), "causa": exc.causa}
+            if exc.fase:
+                motivo["fase"] = exc.fase
             status |= motivo | {"controllo_parziale": True}
             sessione.fermo = motivo
             dubbie.setdefault(ricerca.link, item)
@@ -420,7 +432,13 @@ async def alla_taglia(
             + ("articolo controllato" if esaurite == 1 else "articoli controllati")
         )
     link = [
-        (item, f"https://www.amazon.it/dp/{codice}")
+        (
+            item,
+            f"https://www.amazon.it/dp/{codice}",
+            "titolo_in_contrasto"
+            if codice in ricerca.contrasti
+            else sessione.schede.get(codice, {}).get("motivo"),
+        )
         for codice, item in dubbie.items()
         if codice not in ricerca.risolte and not ricerca.gia_risolto(codice)
     ]

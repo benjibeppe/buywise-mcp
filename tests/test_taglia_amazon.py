@@ -248,7 +248,9 @@ class RicercaTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-    def only_doubtful(self, data, code=NERA_42, price="Prezzo del 44 da verificare"):
+    def only_doubtful(
+        self, data, code=NERA_42, price="Prezzo del 44 da verificare", motivo=None
+    ):
         """Resta un link: nessun prezzo, arrivo o disponibilità di un'altra taglia."""
         self.assertEqual(data["offerte"], [])
         self.assertEqual(
@@ -258,6 +260,7 @@ class RicercaTests(unittest.IsolatedAsyncioTestCase):
                     "titolo": GAZELLE,
                     "url": f"https://www.amazon.it/dp/{code}",
                     "prezzo": price,
+                    **({"motivo": motivo} if motivo else {}),
                 }
             ],
         )
@@ -373,11 +376,28 @@ class RicercaTests(unittest.IsolatedAsyncioTestCase):
         data = await self.find()
         self.assertEqual(data["offerte"], [])
         self.assertNotIn("amazon_da_verificare", data)
+        (extra,) = data["amazon_fuori_budget"]
+        self.assertEqual(extra["prezzo"], "85,00 €")
+        self.assertEqual(extra["taglia"], "44 EU")
+        self.assertTrue(extra["url"].endswith(NERA_44))
+        gruppo = await self.outfit()
+        self.assertEqual(gruppo["pezzi"][0]["amazon_fuori_budget"], [extra])
+        self.assertEqual(gruppo["pezzi"][0]["offerte"], [])
+        self.assertNotIn("proposte", gruppo)
         self.pages = {NERA_44: letta(NERA_44, prezzo=None, esaurita=True)}
         data = await self.find()
         self.assertEqual(data["offerte"], [])
         self.assertNotIn("amazon_da_verificare", data)
         self.assertIn("non è disponibile", data["siti"]["amazon"]["nota_taglia"])
+
+    async def test_fuori_budget_per_spedizione_minima(self):
+        pagina = letta(NERA_44, prezzo=7900)
+        pagina["offerta"]["spedizione"] = {"spedizione_da": 300}
+        self.pages[NERA_44] = pagina
+        data = await self.find()
+        self.assertEqual(data["offerte"], [])
+        (riga,) = data["amazon_fuori_budget"]
+        self.assertEqual((riga["prezzo"], riga["minimo"]), ("79,00 €", "82,00 €"))
 
     async def test_price_of_another_size_does_not_exclude(self):
         self.results = ricerca((NERA_42, GAZELLE, "120,00 €"))
@@ -464,6 +484,58 @@ class RicercaTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("proposte", data)
         self.assertIn("amazon_da_verificare", data["come_mostrare"])
 
+    async def test_tre_e_quattro_letture_in_venti_secondi(self):
+        now = [0.0]
+        self.enterContext(patch.object(taglia_amazon, "monotonic", lambda: now[0]))
+        self.assertEqual(taglia_amazon.TEMPO, 20)
+        altro = "B00000A042"
+        ultima = "B00000A044"
+        gruppo = {altro: SCARPE[NERA_42], ultima: SCARPE[NERA_44]}
+        for tempi in ((4.4, 3.2, 3.8), (4.4,) * 4):
+            taglia_amazon._mappe.clear()
+            self.jobs.clear()
+            now[0] = 0
+            codice = ultima if len(tempi) == 3 else altro
+            self.results = ricerca(
+                (NERA_42, GAZELLE, "59,00 €"), (codice, GAZELLE, "59,00 €")
+            )
+
+            async def submit(job, tempo, tempi=tempi):
+                ritardo = tempi[len(self.jobs)]
+                self.assertGreaterEqual(tempo, ritardo)
+                now[0] += ritardo
+                self.jobs.append(job.asin)
+                if job.asin in gruppo:
+                    return letta(job.asin, gruppo)
+                return letta(job.asin, prezzo=None)
+
+            with patch.object(taglia_amazon, "submit", submit):
+                data = await self.find()
+            self.assertEqual(len(self.jobs), len(tempi))
+            self.assertTrue(data["offerte"][0]["url"].endswith(ultima))
+
+    async def test_outfit_rispetta_la_scadenza_condivisa(self):
+        now = [0.0]
+        self.enterContext(patch.object(outfit, "monotonic", lambda: now[0]))
+        self.enterContext(patch.object(taglia_amazon, "monotonic", lambda: now[0]))
+
+        def answer(request):
+            now[0] += 34
+            return httpx.Response(200, text=self.results)
+
+        self.answer = answer
+
+        async def submit(job, tempo):
+            self.assertEqual(tempo, 6)
+            now[0] += 4.4
+            return await self.submit(job, tempo)
+
+        with patch.object(taglia_amazon, "submit", submit):
+            data = await self.outfit()
+        self.assertEqual(self.jobs, [NERA_42])
+        self.assertTrue(data["pezzi"][0]["amazon_da_verificare"])
+        self.assertLessEqual(now[0], 40)
+
     async def test_time_out_keeps_what_was_already_read(self):
         """Tempo simulato: dopo la prima offerta, fuori budget, il servizio rallenta."""
         now = [1000.0]
@@ -483,21 +555,29 @@ class RicercaTests(unittest.IsolatedAsyncioTestCase):
         taglia_amazon._mappe.clear()
         self.jobs.clear()
         self.pages = {
-            NERA_42: lambda: (now.__setitem__(0, now[0] + 9), letta(NERA_42))[1]
+            NERA_42: lambda: (
+                now.__setitem__(0, now[0] + taglia_amazon.TEMPO - 1),
+                letta(NERA_42),
+            )[1]
         }
         data = await self.find(budget=None)
         self.assertEqual(self.jobs, [NERA_42])
         self.assertEqual(data["siti"]["amazon"]["causa"], "timeout")
+        self.assertEqual(data["siti"]["amazon"]["fase"], "prima_invio")
         self.assertEqual(data["amazon_da_verificare"][0]["url"][-10:], NERA_44)
 
     async def test_unclear_answers_are_not_repeated(self):
-        for answer, cause in ((UNKNOWN, "timeout"), (UNAVAILABLE, "servizio")):
+        for answer, cause in ((UNKNOWN, "servizio"), (UNAVAILABLE, "servizio")):
             with self.subTest(cause):
                 self.jobs.clear()
                 self.pages = {NERA_42: answer}
                 data = await self.find()
                 self.only_doubtful(data)
                 self.assertEqual(data["siti"]["amazon"]["causa"], cause)
+                if answer == UNKNOWN:
+                    self.assertEqual(
+                        data["siti"]["amazon"]["fase"], "esito_sconosciuto"
+                    )
                 self.assertEqual(self.jobs, [NERA_42])
 
     async def test_bad_asin_in_bridge_reply_does_not_lose_other_sites(self):
@@ -509,13 +589,60 @@ class RicercaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.jobs, [NERA_42])
         self.assertNotIn("bad", data["amazon_da_verificare"][0]["url"])
 
+    async def test_frazione_non_conferma_il_prezzo_intero(self):
+        self.pages[NERA_44] = letta(NERA_44)
+        self.pages[NERA_44]["offerta"]["titolo"] += " 44⅔"
+        self.only_doubtful(await self.find(), NERA_44, motivo="titolo_in_contrasto")
+
+    async def test_avviso_per_il_titolo_di_altra_taglia(self):
+        consenso.imposta(False)
+        for titolo, avviso in (
+            ("44 2/3 EU", True),
+            ("44⅔", True),
+            ("44 EU", False),
+            ("JI2060", False),
+            ("US 10 1/2", False),
+            ("44 2/3 UK 10", True),
+        ):
+            self.results = ricerca((NERA_42, GAZELLE + " " + titolo, "59,00 €"))
+            (link,) = (await self.find())["amazon_da_verificare"]
+            self.assertEqual("avviso" in link, avviso)
+            self.assertNotIn("59", link["prezzo"])
+
+    async def test_elenco_taglie_non_esclude_il_44(self):
+        titolo = GAZELLE + " 40 2/3 41 1/3 42 44 44 2/3"
+        self.results = ricerca((NERA_42, titolo, "59,00 €"))
+        self.pages[NERA_44] = letta(NERA_44)
+        self.pages[NERA_44]["offerta"]["titolo"] = titolo
+        dati = await self.find()
+        self.assertEqual(dati["offerte"], [])
+        (link,) = dati["amazon_da_verificare"]
+        self.assertIn("più taglie", link["avviso"])
+
+    async def test_rilettura_con_misura_us(self):
+        self.pages[NERA_44] = letta(NERA_44)
+        self.pages[NERA_44]["offerta"]["titolo"] += " EU 44 US 10 1/2"
+        link = await self.scegli()
+        self.pages[NERA_44]["offerta"]["titolo"] = GAZELLE + " US 10 1/2"
+        self.assertTrue((await outfit.totale_outfit([link], 8000))["entro_budget"])
+
+    async def test_motivo_della_scheda_finale(self):
+        self.pages[NERA_44] = letta(NERA_44, prezzo=None, motivo="selezione_incompleta")
+        (link,) = (await self.find())["amazon_da_verificare"]
+        self.assertEqual(link["motivo"], "selezione_incompleta")
+        self.assertTrue(link["url"].endswith(NERA_44))
+
     async def test_conflicting_title_does_not_get_a_price(self):
         self.pages[NERA_44] = letta(NERA_44)
         self.pages[NERA_44]["offerta"]["titolo"] += " 42 EU"
-        self.only_doubtful(await self.find(), NERA_44)
+        self.only_doubtful(await self.find(), NERA_44, motivo="titolo_in_contrasto")
 
     async def test_timeout_stops_all_pieces(self):
-        self.pages[NERA_42] = UNKNOWN
+        self.pages[NERA_42] = {
+            "errore": "Attesa scaduta",
+            "causa": "timeout",
+            "fase": "attesa_risposta",
+        }
         await self.outfit(
             *[
                 outfit.Pezzo(nome=q, ricerche=[q], taglia="44", tipo="scarpe")
