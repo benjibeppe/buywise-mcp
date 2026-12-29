@@ -417,6 +417,14 @@ Il servizio parte all’accesso al Mac. Il profilo Chrome in `~/Library/Applicat
 
 Per disattivare il carrello, esegui `launchctl bootout "gui/$(id -u)/com.pesji.buywise.cart"`, sposta altrove il file `~/Library/LaunchAgents/com.pesji.buywise.cart.plist` e riapri le app. Con Docker sposta anche `compose.override.yaml` ed esegui `docker compose up -d mcp`.
 
+### Ricerca Amazon.it con Chrome sul Mac
+
+Puoi usare Chrome per leggere i risultati e le schede pubbliche italiane. L’installazione locale su macOS include Playwright e richiede Google Chrome per questa modalità. Per attivarla crea il file vuoto `~/.buywise/amazon-chrome` con `mkdir -p ~/.buywise && touch ~/.buywise/amazon-chrome`. Se usi `BUYWISE_DATA_DIR`, crea il file in quella cartella. Per tornare a HTTPX basta rinominare il file. Riavvia le app dopo un aggiornamento del codice.
+
+Ogni pagina usa una finestra invisibile temporanea, con JavaScript disattivato. Si legge solo il documento richiesto, senza seguire reindirizzamenti o scaricare altre risorse. Il profilo con accesso ad Amazon resta separato, riservato al servizio del carrello e alle verifiche consentite. Se Chrome non parte o Amazon rifiuta la richiesta, BuyWise non riprova con un altro canale. Un errore di avvio o una connessione mai stabilita non attivano la pausa. Se la pagina si interrompe dopo l’invio senza un esito certo, scatta la pausa condivisa. Se il sito ha già risposto con un rifiuto, il codice HTTP resta disponibile anche quando il testo non arriva.
+
+HTTPX rimane il metodo predefinito e quello usato dagli altri domini e da Docker autonomo. Con il carrello del Mac collegato, Docker mantiene il blocco delle ricerche pubbliche per non creare due code indipendenti. La ricerca locale con Chrome è disponibile ai server avviati sul Mac, sia da Claude sia da Codex.
+
 ### Limiti delle richieste ad Amazon
 
 `freno.py` coordina le app sul Mac tramite `~/.buywise/amazon-turno`. Registra ogni apertura prima di iniziare. Se non può scrivere il file, si ferma.

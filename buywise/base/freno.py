@@ -21,6 +21,9 @@ from urllib.parse import urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
+from buywise.base import diagnostica
+from buywise.siti import amazon_chrome
+
 try:
     import fcntl
 except ImportError:  # Windows, non ancora provato.
@@ -62,6 +65,8 @@ class Bloccato(ValueError):
         super().__init__(f"{MESSAGGI[causa]}. Riprova tra {max(1, int(minuti))} minuti")
         self.causa = causa
         self.http = http
+        self.fermo_attivo = secondi is not None and http is None
+        self.evento = None
 
 
 class Attesa(ValueError):
@@ -121,6 +126,10 @@ class Turno:
     limitata = False
 
     def __init__(self, file):
+        self.durata = FERMO
+        self.evento = None
+        self.operazione = "carrello"
+        self.canale = "Chrome account"
         self.file = file
         file.seek(0)
         testo = file.read()
@@ -129,6 +138,7 @@ class Turno:
             self.aperture = [float(t) for t in dati.get("aperture", [])]
             self.fine = float(dati.get("fine") or 0)
             self.fermo = float(dati.get("fermo") or 0)
+            self.durata = max(FERMO, min(86400, float(dati.get("durata", FERMO))))
             self.causa = dati.get("causa")
             self.in_corso = float(dati.get("in_corso") or 0)
             self.motivo = dati.get("motivo")
@@ -143,6 +153,7 @@ class Turno:
             "aperture": self.aperture,
             "fine": self.fine,
             "fermo": self.fermo,
+            "durata": self.durata,
             "causa": self.causa,
             "in_corso": self.in_corso,
             "motivo": self.motivo,
@@ -155,13 +166,22 @@ class Turno:
 
     def controlla(self, limitata):
         now = time.time()
-        for inizio, causa in (
-            (self.fermo, self.causa if self.causa in MESSAGGI else "verifica"),
-            (self.in_corso, "interrotta"),
+        for inizio, causa, durata in (
+            (
+                self.fermo,
+                self.causa if self.causa in MESSAGGI else "verifica",
+                self.durata,
+            ),
+            (self.in_corso, "interrotta", FERMO),
         ):
             passati = abs(now - inizio)
-            if passati < FERMO:
-                raise Bloccato(causa, secondi=FERMO - passati)
+            if passati < durata:
+                errore = Bloccato(causa, secondi=durata - passati)
+                with suppress(OSError, ValueError, TypeError, RecursionError):
+                    eventi = diagnostica.leggi(_dati())
+                    if eventi and eventi[0].get("fine_fermo") == inizio + durata:
+                        errore.evento = eventi[0]
+                raise errore
         self.aperture = [t for t in self.aperture if 0 <= now - t < 60]
         if limitata and len(self.aperture) >= PER_MINUTO:
             raise Attesa(TROPPE)
@@ -172,6 +192,8 @@ class Turno:
     def inizia(self):
         """Da chiamare subito prima di aprire. Senza registrazione non si parte."""
         now = time.time()
+        self.evento = None
+        self.durata = FERMO
         self.aperture.append(now)
         self.in_corso = now
         self.motivo = None
@@ -195,13 +217,37 @@ class Turno:
         """L'esito dell'ultima pagina è noto e non è un rifiuto. Un fermo resta."""
         self.in_corso = 0
 
-    def ferma(self, causa="verifica", motivo=None):
-        """Da ora nessun processo apre Amazon per FERMO secondi. motivo dice da che cosa
+    def annota(self, causa, ora, http=None):
+        if self.evento is None:
+            inizio = self.aperture[-1] if self.aperture else ora
+            self.evento = {
+                "operazione": self.operazione,
+                "canale": self.canale,
+                "causa": causa,
+                "ora": ora,
+                "durata_ms": max(0, round((ora - inizio) * 1000)),
+                "aperture_60s": sum(0 <= inizio - t < 60 for t in self.aperture),
+                "corpo": "non esaminato",
+                "segnali": [],
+            }
+        if type(http) is int and "http" not in self.evento:
+            self.evento["http"] = http
+        self.evento["fine_fermo"] = (self.in_corso or self.fermo) + self.durata
+
+    def ferma(self, causa="verifica", motivo=None, http=None, retry=None):
+        """Da ora nessun processo apre Amazon per almeno FERMO secondi. motivo dice da che cosa
         si è capito, per distinguere dopo un rifiuto vero da un falso allarme."""
         self.fermo, self.causa = time.time(), causa
+        attesa = (
+            diagnostica.attesa(retry, self.fermo) if isinstance(retry, str) else None
+        )
+        self.durata = max(self.durata, min(86400, attesa or 0))
         self.motivo = motivo
         self.libera()
         self.chiudi()
+        self.annota(causa, self.fermo, http)
+        if attesa is not None:
+            self.evento["retry_after_s"] = attesa
 
     def chiudi(self):
         """Non libera mai da sola una pagina rimasta senza esito."""
@@ -213,13 +259,29 @@ class Turno:
 
 @contextmanager
 def _esito(turno):
+    errore_rete = None
     try:
         yield turno
     except Bloccato as errore:
         turno.ferma(errore.causa, turno.motivo or errore.http and f"HTTP {errore.http}")
+        errore.evento = turno.evento
+        raise
+    except (httpx.HTTPError, TimeoutError, asyncio.CancelledError) as exc:
+        errore_rete = exc
         raise
     finally:
         turno.chiudi()
+        if turno.in_corso and not turno.evento:
+            turno.annota(
+                "interrotta", time.time(), getattr(turno, "stato_ricevuto", None)
+            )
+        if turno.evento:
+            try:
+                diagnostica.registra(_dati(), turno.evento, in_docker())
+            except (OSError, ValueError, TypeError, RecursionError):
+                turno.evento["registro_non_salvato"] = True
+            if errore_rete is not None:
+                errore_rete.evento_amazon = turno.evento
 
 
 @asynccontextmanager
@@ -252,6 +314,7 @@ def turno_carrello(attesa, limitata=False):
             time.sleep(CONTROLLO)
         mio = Turno(file)
         mio.limitata = limitata
+        mio.operazione = "taglie" if limitata else "carrello"
         mio.controlla(limitata)
         with _esito(mio):
             yield mio
@@ -309,16 +372,39 @@ async def invia(client, request):
     """Apre una pagina Amazon nel proprio turno, senza seguire i reindirizzamenti.
     Se è una verifica o un rifiuto ferma tutti prima di cedere il turno."""
     async with turno() as mio:
+        percorso = request.url.path
+        mio.operazione = (
+            "ricerca"
+            if percorso.rstrip("/") == "/s"
+            else "scheda"
+            if "/dp/" in percorso
+            else "altra pagina"
+        )
         senza_risposta = False
+
+        chrome = (
+            not in_docker()
+            and (_dati() / "amazon-chrome").is_file()
+            and amazon_chrome.ammessa(request)
+        )
+        mio.canale = "Chrome pubblico" if chrome else "HTTPX"
+
+        def ricevuta(stato, headers):
+            mio.stato_ricevuto = stato
+            if causa := rifiuto(stato, headers.get("location"), ""):
+                mio.ferma(
+                    causa,
+                    f"HTTP {stato}, dalla prima risposta",
+                    stato,
+                    headers.get("retry-after"),
+                )
 
         async def segui(evento, dati):
             """Le fasi della connessione: solo così si sa se una risposta è arrivata."""
             nonlocal senza_risposta
             if evento.endswith("receive_response_headers.complete"):
                 _, stato, _, intestazioni, *_ = dati["return_value"]
-                location = {k.lower(): v for k, v in intestazioni}.get(b"location", b"")
-                if causa := rifiuto(stato, location.decode("latin-1"), ""):
-                    mio.ferma(causa, f"HTTP {stato}, dalla prima risposta")
+                ricevuta(stato, httpx.Headers(intestazioni))
             elif evento.endswith(
                 ("connect_tcp.failed", "start_tls.failed", "response_headers.failed")
             ):
@@ -326,7 +412,18 @@ async def invia(client, request):
 
         request.extensions = {**request.extensions, "trace": segui}
         try:
-            response = await client.send(request, follow_redirects=False, stream=True)
+            if chrome:
+                response = await amazon_chrome.invia(request, ricevuta)
+            else:
+                response = await client.send(
+                    request, follow_redirects=False, stream=True
+                )
+        except amazon_chrome.NonDisponibile as exc:
+            mio.libera()
+            raise Attesa(
+                "Chrome pubblico non disponibile. Controlla l’installazione locale.",
+                "chrome",
+            ) from exc
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
             mio.libera()  # Mai connessi.
             raise
@@ -339,8 +436,18 @@ async def invia(client, request):
             stato, location = response.status_code, response.headers.get("location")
             if causa := rifiuto(stato, location, ""):
                 # Salvato prima di ogni altra attesa, anche della chiusura.
-                mio.ferma(causa, f"HTTP {stato}, dalla prima risposta")
-                raise Bloccato(causa, http=stato)
+                mio.ferma(
+                    causa,
+                    f"HTTP {stato}, dalla prima risposta",
+                    stato,
+                    response.headers.get("retry-after"),
+                )
+                evento = mio.evento
+                if location and "captcha" in location.split("?")[0].lower():
+                    evento["segnali"] = ["destinazione_captcha"]
+                if stato in RIFIUTI:
+                    await diagnostica.esamina(response, evento)
+                raise Bloccato(causa, http=stato, secondi=mio.durata) from None
             parti, intera = [], False
             try:
                 async for parte in response.aiter_bytes():
@@ -352,14 +459,21 @@ async def invia(client, request):
                 # Lettura interrotta: si decide su ciò che è già arrivato.
                 letto = b"".join(parti).decode(response.encoding or "utf-8", "replace")
                 if causa := rifiuto(stato, location, letto):
-                    mio.ferma(causa, f"HTTP {stato}, dal contenuto interrotto")
+                    mio.ferma(causa, f"HTTP {stato}, dal contenuto interrotto", stato)
+                    mio.evento.update(
+                        corpo="parziale", segnali=diagnostica.segnali(letto)
+                    )
                 elif intera or NORMALE.search(letto):
                     mio.libera()
                 raise
             if causa:
                 misura = len(response.content)
-                mio.ferma(causa, f"HTTP {stato}, dal contenuto, {misura} byte")
-                raise Bloccato(causa, http=stato)
+                mio.ferma(causa, f"HTTP {stato}, dal contenuto, {misura} byte", stato)
+                mio.evento.update(
+                    corpo="parziale" if misura > diagnostica.LIMITE else "completo",
+                    segnali=diagnostica.segnali(response.text),
+                )
+                raise Bloccato(causa, http=stato, secondi=mio.durata) from None
             mio.libera()
         finally:
             await response.aclose()

@@ -183,12 +183,12 @@ class Gate:
         if self.turno:
             self.turno.libera()
 
-    def judge(self, cause):
+    def judge(self, cause, http=None, retry=None):
         """Una verifica si salva subito e ferma anche le ricerche pubbliche. L'accesso
         scaduto riguarda solo il profilo del carrello."""
         if cause == "verifica":
             if self.turno:
-                self.turno.ferma()
+                self.turno.ferma(http=http, retry=retry)
         elif cause in (None, "accesso"):
             self.release()
 
@@ -199,7 +199,7 @@ class Gate:
             self.answered = True
             cause = freno.rifiuto(response.status, response.headers.get("location"), "")
             if cause == "verifica":
-                self.judge(cause)
+                self.judge(cause, response.status, response.headers.get("retry-after"))
             if self.page_refusal != "verifica":
                 self.page_refusal = cause or self.page_refusal
 
@@ -268,7 +268,11 @@ class Gate:
                         response.headers.get("location"),
                         response.text() if response.status == 200 else "",
                     )
-                    self.judge(self.refusal)
+                    self.judge(
+                        self.refusal,
+                        response.status,
+                        response.headers.get("retry-after"),
+                    )
                 except (Error, UnicodeDecodeError):
                     pass  # Poteva essere un rifiuto: esito incerto e nessuna rilettura.
                 finally:
@@ -315,7 +319,9 @@ def visit(page, gate, url):
             BeautifulSoup(page.content(), "html.parser")
         )
     if gate.page_refusal == "verifica" or status in freno.RIFIUTI or "CAPTCHA" in found:
-        gate.judge("verifica")
+        gate.judge("verifica", status)
+        if gate.turno and "CAPTCHA" in found:
+            gate.turno.evento["segnali"] = ["controllo_robot"]
         raise Stop(freno.VERIFICA)
     # Negli altri casi la pagina resta senza esito, e quindi ferma tutti.
     if (

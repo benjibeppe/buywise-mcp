@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 import httpx
 
 from buywise import server
-from buywise.base import freno
+from buywise.base import diagnostica, freno
 from buywise.carrello import cart
 from buywise.carrello.cart_bridge import UNKNOWN, Job
 from buywise.ricerca import markets, prezzi
@@ -618,6 +618,11 @@ class WorkerTests(unittest.TestCase):
                     cart_worker.visit(page, gate, cart_worker.CART)
                 self.assertEqual(str(stop.exception) == freno.VERIFICA, blocked)
                 self.assertEqual(bool(leggi_stato(self.folder)["fermo"]), blocked)
+                if blocked:
+                    evento = diagnostica.leggi(self.folder)[0]
+                    self.assertEqual(evento["http"], status)
+                    if "CAPTCHA" in found:
+                        self.assertIn("controllo_robot", evento["segnali"])
 
     def test_a_page_that_never_loads_keeps_its_refusal(self):
         """Chrome scade a metà pagina e non restituisce la risposta: lo stato si è già visto."""

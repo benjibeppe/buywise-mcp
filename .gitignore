@@ -66,3 +66,7 @@ dati/
 taglie*.json
 preferenze*.json
 ricerche*.json
+
+# Stato e diagnostica locale Amazon
+amazon-turno
+amazon-blocchi.json
