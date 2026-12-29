@@ -321,3 +321,120 @@ def dettaglio(data):
         **data["dichiarato"],
         **{k: v for k, v in extra.items() if v},
     }
+
+
+def scheda_blocco(evento):
+    try:
+        return _scheda_blocco(evento)
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return {"interpretazione": "Dettagli del blocco non disponibili."}
+
+
+def _scheda_blocco(evento):
+    """Solo indizi osservati. La causa interna di Amazon non è visibile."""
+    from datetime import datetime
+    from math import ceil
+
+    def orario(t):
+        return datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
+
+    codice = evento.get("http")
+    segnali = evento["segnali"]
+    if "modulo_captcha" in segnali or "destinazione_captcha" in segnali:
+        motivo = "Rilevati riferimenti a un CAPTCHA."
+    elif "controllo_robot" in segnali:
+        motivo = "La pagina menziona un controllo anti-robot."
+    elif codice == 429 or "troppe_richieste" in segnali:
+        motivo = "Il sito segnala troppe richieste. La soglia è ignota."
+    elif evento["causa"] == "accesso":
+        motivo = "Amazon ha richiesto l’accesso."
+    elif evento["causa"] == "interrotta":
+        motivo = "Richiesta interrotta. Non è confermato un rifiuto."
+    elif codice == 503:
+        motivo = "HTTP 503. Motivo sconosciuto. Non conferma né un blocco anti-robot né un disservizio generale."
+    elif codice == 403 or "accesso_negato" in segnali:
+        motivo = "Accesso negato. Il motivo resta sconosciuto."
+    else:
+        motivo = "Possibile verifica. Motivo non determinato."
+    attesa = evento.get("retry_after_s")
+    fine = evento["fine_fermo"]
+    scheda = {
+        "quando": orario(evento["ora"]),
+        "operazione": evento["operazione"],
+        "http": codice,
+        "durata_ms": evento["durata_ms"],
+        "aperture_buywise_60s_inclusa_questa": evento["aperture_60s"],
+        "corpo": evento["corpo"],
+        "segnali": segnali,
+        "interpretazione": motivo,
+        "fine_fermo_locale": orario(ceil(fine)),
+        "non_riprovare_prima_di": orario(
+            ceil(max(fine, evento["ora"] + (attesa or 0)))
+        ),
+    }
+    if evento.get("canale") in ("Chrome pubblico", "Chrome account", "HTTPX"):
+        scheda["canale"] = evento["canale"]
+    if attesa is not None:
+        scheda["retry_after_s"] = attesa
+    if evento.get("registro_non_salvato"):
+        scheda["avviso"] = "Registro locale non aggiornato"
+    return scheda
+
+
+def riepilogo_siti(esiti):
+    """Riassume anche le ricerche parziali e i tentativi saltati per il fermo."""
+    problemi = [
+        s
+        for sito, s in esiti
+        if sito == "amazon" and (s.get("causa") or s.get("avviso"))
+    ]
+    if not problemi:
+        return {}
+    problema = next((s for s in problemi if s.get("log_amazon")), problemi[0])
+    siti = {}
+    for sito, stato in esiti:
+        if stato.get("avviso") and not stato.get("causa"):
+            esito = stato["avviso"]
+            if "minuti_fa" in stato:
+                esito += " (risultati in memoria)"
+        elif "minuti_fa" in stato:
+            esito = "risultati in memoria"
+        elif stato.get("fermo_attivo"):
+            esito = "fermo locale, nessuna nuova richiesta"
+        elif stato.get("log_amazon"):
+            esito = stato["log_amazon"]["interpretazione"]
+        elif stato.get("causa"):
+            esito = stato["limite"]
+        elif 200 <= stato.get("http", 0) < 300:
+            esito = "ha risposto"
+        else:
+            esito = stato.get("limite", "esito sconosciuto")
+        voci = siti.setdefault(sito, [])
+        if esito not in voci:
+            voci.append(esito)
+    dati = {
+        "siti": siti,
+        "come_mostrare": (
+            "Riassumi quali siti hanno risposto, quali risultati sono in memoria e i problemi. "
+            "Se presente, mostra il log Amazon con orario, HTTP, indizi, incertezze e prima "
+            "riprova. Durante il fermo indica che il log riguarda la richiesta precedente. "
+            "Un 503 da solo non prova un CAPTCHA."
+        ),
+    }
+    if "log_amazon" in problema:
+        dati["log_amazon"] = problema["log_amazon"]
+    elif problema.get("causa") in ("interrotta", "verifica", "accesso"):
+        dati["nota"] = (
+            "Dettagli non ricevuti. Consulta blocchi_amazon nello stesso ambiente e controlla l’orario."
+        )
+    link = problema.get("ricerca", "")
+    if link.startswith("https://www.amazon.it/s?") and problema.get("causa") in (
+        "lettura",
+        "rete",
+        "chrome",
+        "reindirizzamento",
+        "timeout",
+    ):
+        dati["ricerca_manuale"] = link
+        dati["come_mostrare"] += " Offri il link manuale senza aprirlo."
+    return {"riepilogo_ricerca": dati}

@@ -15,7 +15,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from buywise.base.offers import Condition, Money
-from buywise.base.schede import OUTFIT, breve, data_breve, euro
+from buywise.base.schede import OUTFIT, breve, data_breve, euro, riepilogo_siti
 from buywise.ricerca.spedizione import AMAZON_SOGLIA, AMAZON_STANDARD
 from buywise.vestiti import capi, taglia_amazon
 from buywise.vestiti.taglia_amazon import Sessione, Variante
@@ -338,7 +338,7 @@ async def completa_outfit(
     if room <= 0:
         raise ValueError("I pezzi già scelti usano tutto il budget")
     names = list(dict.fromkeys(siti or ("vinted", "subito", "amazon")))
-    reports, ranked, late = [], [], []
+    reports, ranked, late, esiti = [], [], [], []
     taken = {_annuncio(item) for item in fixed}
     async with httpx.AsyncClient(timeout=12) as client:
         # Un pezzo alla volta, per non mandare troppe richieste insieme allo stesso sito.
@@ -375,6 +375,7 @@ async def completa_outfit(
                     prime=prime,
                     floor=floor,
                     sessione=sessione,
+                    esiti=esiti,
                 )
                 if any(found.values()) or monotonic() - started >= TEMPO:
                     break
@@ -422,7 +423,7 @@ async def completa_outfit(
             | ({"amazon_fuori_budget": fuori} if fuori else {})
         )
         numbered.append(pairs)
-    data = {"budget": euro(budget), "pezzi": groups}
+    data = {"budget": euro(budget), "pezzi": groups, **riepilogo_siti(esiti)}
     if kept:
         data["gia_scelti"] = [
             breve({**capi._row(None, site, item, True, None, None), "n": None})

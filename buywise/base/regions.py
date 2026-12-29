@@ -69,6 +69,10 @@ def parse_money(text: str, country: str) -> int:
         "AUD": r"AUD|AU?\$|\$",
     }[currency]
     raw = "".join(text.split())
+    # Anche Amazon.it può mostrare i prezzi in inglese. Solo il formato
+    # non ambiguo già ammesso dal carrello, mai altre valute o tre decimali.
+    if country == "IT" and re.fullmatch(r"€[0-9]+[.][0-9]{2}", raw):
+        raw = raw.replace(".", ",")
     number = r"[0-9][0-9.,]*"
     match = re.fullmatch(rf"(?:{markers})({number})|({number})(?:{markers})", raw)
     if not match:

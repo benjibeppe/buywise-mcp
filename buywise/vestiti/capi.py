@@ -25,6 +25,7 @@ from buywise.base.schede import (
     breve,
     dettaglio,
     euro,
+    riepilogo_siti,
     taglia_da_verificare,
     taglia_fuori_budget,
 )
@@ -487,6 +488,7 @@ async def search(
     floor=None,
     su_rifiuto=None,
     sessione=None,
+    esiti=None,
 ):
     """Cerca nei siti e tiene gli annunci che rispettano i vincoli, senza scaricare foto.
     filters segue l'ordine di _plan. recent chiede a Vinted prima gli annunci nuovi
@@ -521,6 +523,8 @@ async def search(
 
     async def one(site, plan):
         result = await fetch(client, site, prime=prime, fresco=recent, **plan)
+        if esiti is not None:
+            esiti.append((site, result[1]))
         if su_rifiuto and _rifiutato(result[1]):
             su_rifiuto(site)
         return result
@@ -599,6 +603,13 @@ async def search(
             ]
             if fuori:
                 status["fuori_budget"] = fuori
+            if esiti is not None and status.get("causa") in (
+                "verifica",
+                "accesso",
+                "interrotta",
+                "timeout",
+            ):
+                esiti.append((site, status))
             report[site] |= status
         kept = [(item, fit) for item, fit in pairs if suits(item, fit)]
         report[site]["adatti"] = len(kept)
@@ -697,6 +708,7 @@ async def trova_capi(
     names = list(dict.fromkeys(siti or ("vinted", "subito", "amazon")))
     shown = limite or {1: 12, 2: 8}.get(len(names), 6)
     note = None
+    esiti = []
     sessione = Sessione()
     async with httpx.AsyncClient(timeout=12) as client:
         for floor in dict.fromkeys((low, None)):
@@ -710,6 +722,7 @@ async def trova_capi(
                 prime=prime_salvato() if prime is None else prime,
                 floor=floor,
                 sessione=sessione,
+                esiti=esiti,
             )
             if any(found.values()) or budget_tipo == "almeno":
                 break
@@ -734,6 +747,7 @@ async def trova_capi(
     ]
     doubtful = report.get("amazon", {}).pop("da_verificare", None)
     data = {"siti": report, "offerte": [breve(o) for o in offers]}
+    data.update(riepilogo_siti(esiti))
     if doubtful:
         data["amazon_da_verificare"] = doubtful
     if fuori := report.get("amazon", {}).pop("fuori_budget", None):

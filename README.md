@@ -430,8 +430,24 @@ HTTPX rimane il metodo predefinito e quello usato dagli altri domini e da Docker
 `freno.py` coordina le app sul Mac tramite `~/.buywise/amazon-turno`. Registra ogni apertura prima di iniziare. Se non può scrivere il file, si ferma.
 
 - Una pagina alla volta, con almeno 0,7 secondi di pausa. Il carrello mantiene il turno fino alla fine. Le sue pagine contano nel limite di 16 al minuto applicato a ricerche, schede pubbliche e verifica delle taglie. Le operazioni del carrello sono esenti dal tetto.
-- Una verifica anti-robot, HTTP 403, 429 o 503 oppure un’interruzione senza esito fermano Amazon per 15 minuti, carrello compreso. Il blocco sopravvive al riavvio. Vinted e Subito continuano. L’accesso manuale in Chrome è separato.
-- `causa` distingue `verifica`, `accesso`, `interrotta`, `limite_minuto`, `occupato`, `disco`, `timeout`, `solo_mac` e, per le taglie, `servizio`, `consenso` e `limite_schede`. `valuta_prezzo` riporta `cause_siti_mancanti` e la causa per gli annunci non letti.
+- Una verifica anti-robot, HTTP 403, 429 o 503 oppure un’interruzione senza esito fermano Amazon per almeno 15 minuti, carrello compreso. Il blocco sopravvive al riavvio. Vinted e Subito continuano. L’accesso manuale in Chrome è separato.
+- `causa` distingue `verifica`, `accesso`, `interrotta`, `limite_minuto`, `occupato`, `disco`, `timeout`, `rete`, `chrome`, `lettura`, `reindirizzamento`, `solo_mac` e, per le taglie, `servizio`, `consenso` e `limite_schede`. `valuta_prezzo` riporta `cause_siti_mancanti` e la causa per gli annunci non letti.
+
+### Come leggere un blocco Amazon
+
+Se la ricerca Amazon riesce, BuyWise non mostra un report e non aggiunge eventi allo storico. Se si verifica un problema, `cerca`, `trova_capi` e `completa_outfit` includono `riepilogo_ricerca`. Claude e Codex possono così indicare quali siti hanno risposto, quali risultati erano in memoria e quali richieste si sono fermate. Una risposta senza offerte conta comunque come risposta. Durante il fermo il log si riferisce al tentativo precedente.
+
+Una ricerca Amazon.it che dichiara zero risultati in italiano o inglese non genera un avviso. Una pagina sconosciuta o con prezzi visibili che BuyWise non sa leggere genera `lettura`. Se BuyWise legge meno della metà delle schede con prezzo visibile, BuyWise mostra le offerte recuperate con un avviso. Sono criteri indicativi, perché il testo e la struttura del sito possono cambiare. Il lettore riconosce anche prezzi inglesi come `€1,299.00` nelle ricerche italiane.
+
+Un reindirizzamento non seguito è segnalato come tale. Per problemi di rete, lettura, avvio di Chrome o reindirizzamento, il riepilogo può includere il link alla ricerca Amazon.it da aprire a mano. BuyWise non lo apre. Durante un fermo rispetta sempre l’attesa.
+
+> Esempio simulato · Vinted e Subito hanno risposto. Amazon ha restituito HTTP 503 alle 08:49. Una sola apertura BuyWise negli ultimi 60 secondi. Nessun segnale riconoscibile nel testo letto. Causa sconosciuta. Attendi almeno fino alle 09:04.
+
+- Il campo tecnico `verifica` include anche i rifiuti HTTP. Un 503 da solo non dimostra un CAPTCHA o un blocco dell’indirizzo IP. Gli indizi derivano da parole o elementi della pagina e possono essere ambigui. Il conteggio riguarda solo BuyWise nello stesso ambiente.
+- Il freno scatta subito. Per 403, 429 e 503 pubblici BuyWise cerca indizi nei primi 32 KiB. Attende fino a 250 ms per leggere il corpo. HTTPX conserva anche gli indizi dei frammenti arrivati prima di un timeout. Chrome pubblico richiede il corpo completo entro quel tempo. Il servizio del carrello registra il codice se disponibile e segnala eventuali controlli anti-robot rilevati sulla pagina, senza conservare il testo della sessione.
+- `fine_fermo_locale` indica la scadenza del freno. Se il sito chiede più tempo con `Retry-After`, rispetta l’orario successivo suggerito in `non_riprovare_prima_di`. I processi aggiornati che condividono la cartella applicano automaticamente la maggiore tra la pausa di 15 minuti e la richiesta del sito, fino a 24 ore. Oltre le 24 ore segui comunque l’indicazione del sito. Nessun tentativo automatico da parte della diagnostica.
+- Chiedi «Mostrami gli ultimi blocchi Amazon». Lo strumento locale `blocchi_amazon` mostra gli ultimi 5 eventi, fino a 20 con `limite`. Il file `~/.buywise/amazon-blocchi.json` conserva gli ultimi 20, senza query, URL, HTML, cookie o intestazioni grezze. Con `BUYWISE_DATA_DIR` si usa quella cartella. Docker vede solo il proprio registro. Un arresto improvviso può lasciare il fermo senza log.
+- Per attivare le modifiche riapri Claude e Codex. Per il servizio del carrello già configurato esegui `buywise carrello`. Con Docker ricostruisci il servizio.
 
 ## Docker (facoltativo)
 
@@ -569,9 +585,9 @@ Per includere Chrome su pagine simulate usa `BUYWISE_TEST_CHROME=1 uv run --pyth
 
 ## Provenienza e crediti
 
-Il servizio macOS usa [Playwright per Python](https://github.com/microsoft/playwright-python) con Chrome.
+Il servizio macOS e la ricerca facoltativa con Chrome usano [Playwright per Python](https://github.com/microsoft/playwright-python) con Chrome.
 
-La base è **WorthPick MCP**, prototipo locale dello stesso progetto senza URL pubblico. Da qui derivano lo [script di avvio](avvia.command), la configurazione Docker, il [parser Amazon](buywise/siti/amazon.py) e la logica di confronto tra offerte complete. I moduli Vinted e Subito sono stati scritti per BuyWise.
+La base è **WorthPick MCP**, prototipo locale dello stesso progetto senza URL pubblico. Da qui derivano lo [script di avvio](avvia.command), la configurazione Docker, il [parser Amazon](buywise/siti/amazon.py) e la logica di confronto tra offerte complete. Il parser interpreta la pagina dopo la risposta e non gestisce l’accesso. I moduli Vinted e Subito sono stati scritti per BuyWise.
 
 Il server usa [FastMCP dell’SDK Python MCP](https://github.com/modelcontextprotocol/python-sdk), [HTTPX](https://github.com/encode/httpx), [Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/) e [Pydantic](https://github.com/pydantic/pydantic). Le dipendenze installate direttamente sono in [pyproject.toml](pyproject.toml).
 

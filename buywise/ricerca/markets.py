@@ -12,9 +12,10 @@ from bs4 import BeautifulSoup
 from buywise.base import freno
 from buywise.base.offers import ILLEGGIBILE, Offer, cents
 from buywise.base.regions import COUNTRIES, SITES
+from buywise.base.schede import scheda_blocco
 from buywise.ricerca.rischi import cerca_foto, leggi, solo_foto
 from buywise.ricerca.spedizione import SUBITO_PREPARAZIONE, opzioni_subito, stima
-from buywise.siti.amazon import amazon
+from buywise.siti.amazon import amazon, controlla
 from buywise.siti.subito import subito
 from buywise.siti.vinted import vinted
 
@@ -59,7 +60,7 @@ async def fetch(
     if not fresco and key in _ricordate:
         moment, items, status = _ricordate[key]
         minutes = int((now - moment) // 60)
-        age = {"minuti_fa": minutes} if minutes else {}
+        age = {"minuti_fa": minutes}
         return [i.model_copy() for i in items], status | age
     items, status = await _fetch(client, site, query, extra, path, prime)
     if items:
@@ -92,6 +93,12 @@ async def _fetch(client, site, query, extra, path, prime):
         ):
             response = await asyncio.wait_for(send(response.next_request), timeout=12)
         status["http"] = response.status_code
+        if site == "amazon" and response.is_redirect:
+            return [], dict(
+                status,
+                limite="Amazon ha reindirizzato la ricerca. Pagina di destinazione non aperta",
+                causa="reindirizzamento",
+            )
         response.raise_for_status()
         if site not in PARSERS:
             return [], dict(status, limite="Parser non validato")
@@ -102,9 +109,15 @@ async def _fetch(client, site, query, extra, path, prime):
             soup = BeautifulSoup(response.text, "html.parser")
             rows = PARSERS[site](soup, COUNTRIES[site], scarti=broken, **options)
             title = soup.title.get_text(" ", strip=True) if soup.title else ""
-            return list(rows), title
+            rows = list(rows)
+            esito = (
+                controlla(soup, len(rows))
+                if site == "amazon" and COUNTRIES[site] == "IT"
+                else None
+            )
+            return rows, title, esito
 
-        items, title = await asyncio.to_thread(parse)
+        items, title, esito = await asyncio.to_thread(parse)
         if not items and site != "amazon" and VERIFICA.fullmatch(title):
             limit = "Il sito ha chiesto una verifica anti-robot"
             return [], dict(status, limite=limit, causa="verifica")
@@ -112,6 +125,18 @@ async def _fetch(client, site, query, extra, path, prime):
             status["righe_illeggibili"] = len(broken)
             if len(broken) > len(items):
                 status["avviso"] = "Quasi tutto illeggibile, forse il sito è cambiato"
+        if esito == "parziale":
+            status["avviso"] = (
+                "Molte offerte Amazon non lette, forse il sito è cambiato"
+            )
+        if site == "amazon" and not items and (broken or esito):
+            return [], dict(
+                status,
+                limite="Amazon ha risposto con una pagina non riconosciuta"
+                if esito == "pagina"
+                else "Amazon ha risposto ma BuyWise non ha letto le offerte",
+                causa="lettura",
+            )
         if not cerca_foto(query):
             real = [i for i in items if not (i.civetta or solo_foto(i.titolo))]
             if len(real) < len(items):
@@ -124,11 +149,30 @@ async def _fetch(client, site, query, extra, path, prime):
             status["limite"] = VUOTA
         return items, dict(status, schede=len(items))
     except (freno.Bloccato, freno.Attesa) as exc:
+        if isinstance(exc, freno.Bloccato) and exc.fermo_attivo:
+            status["fermo_attivo"] = True
+        if isinstance(exc, freno.Bloccato) and exc.evento:
+            status["log_amazon"] = scheda_blocco(exc.evento)
         if getattr(exc, "http", None):
             status["http"] = exc.http
         return [], dict(status, limite=str(exc), causa=exc.causa)
-    except (TimeoutError, httpx.TimeoutException) as exc:
-        return [], dict(status, limite=type(exc).__name__, causa="timeout")
+    except (TimeoutError, httpx.HTTPError) as exc:
+        codice = (
+            "timeout"
+            if isinstance(exc, (TimeoutError, httpx.TimeoutException))
+            else "rete"
+        )
+        if site == "amazon":
+            evento = getattr(exc, "evento_amazon", None) or getattr(
+                exc.__cause__, "evento_amazon", None
+            )
+            if evento:
+                status["log_amazon"] = scheda_blocco(evento)
+                codice = evento["causa"]
+            return [], dict(status, limite=type(exc).__name__, causa=codice)
+        return [], dict(status, limite=type(exc).__name__) | (
+            {"causa": codice} if codice == "timeout" else {}
+        )
     except Exception as exc:  # noqa: BLE001 - Isola ogni connettore senza esporre dati della richiesta.
         return [], dict(status, limite=type(exc).__name__)
 
